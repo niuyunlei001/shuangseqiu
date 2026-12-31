@@ -123,6 +123,12 @@
     <div class="section-title">推荐依据</div>
     <div id="adviceFactors" class="grid-2"></div>
 
+    <div class="section-title">模型推荐战绩</div>
+    <div class="card" id="adviceLogCard" hidden>
+      <p class="muted backtest__desc" id="adviceLogDesc"></p>
+      <div id="adviceLogList" class="log-list"></div>
+    </div>
+
     <div class="section-title">模型回测</div>
     <div class="card backtest" id="backtestCard">
       <p class="muted backtest__desc" id="backtestDesc">用同一套算法回测最近 30 期，检验它在历史数据上的真实表现。</p>
@@ -164,6 +170,7 @@
       <button data-seg="blue">蓝球</button>
       <button data-seg="miss">遗漏</button>
       <button data-seg="sum">和值</button>
+      <button data-seg="trend">走势</button>
     </div>
 
     <div class="card stats-panel" id="statsPanel"></div>

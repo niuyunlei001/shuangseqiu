@@ -1,5 +1,5 @@
 /* 双色球 PWA Service Worker —— 离线可用 */
-var CACHE = 'ssq-v11';
+var CACHE = 'ssq-v12';
 var SHELL = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ var SHELL = [
   './manifest.webmanifest',
   './data/ssq.json',
   './data/dlt.json',
+  './data/advice_log.json',
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

@@ -932,6 +932,9 @@
         return barRow(pad2(n), ratio(s.redMiss[n], mn3, mx3), 'red', s.redMiss[n] + ' 期', n);
       }).join('') + '</div>';
       $('#statsNote').textContent = '遗漏 = 从最新一期往前数，该号码已连续多少期未出现；0 表示最新一期刚开出。点任意一行可查看该号码的详细遗漏。';
+    } else if (state.seg === 'trend') {
+      html = trendHTML(c);
+      $('#statsNote').textContent = '最近 30 期走势：每期为一点，从左到右由旧到新。和值反映整体大小，奇数个数反映奇偶结构，重号数与上一期相比。';
     } else {
       var keys = Object.keys(s.buckets).map(Number).sort(function (a, b) { return a - b; });
       var maxV = Math.max.apply(null, keys.map(function (k) { return s.buckets[k]; }));
@@ -961,6 +964,60 @@
       Math.max(2, r * 100) + '%"></div></div>' +
       '<span class="bar-row__val">' + val + '</span>' +
     '</div>';
+  }
+
+  /* 走势图 */
+  function trendHTML(c) {
+    var draws = data().draws, N = 30;
+    if (!draws.length) return '<div class="empty">暂无数据</div>';
+    var arr = draws.slice(0, N).reverse();
+    var sums = [], odds = [], reps = [];
+    for (var i = 0; i < arr.length; i++) {
+      var d = arr[i];
+      sums.push(d.r.reduce(function (a, b) { return a + b; }, 0));
+      odds.push(d.r.filter(function (n) { return n % 2 === 1; }).length);
+      var prev = i > 0 ? arr[i - 1] : draws[N];
+      var rep = 0;
+      if (prev) for (var k = 0; k < d.r.length; k++) if (prev.r.indexOf(d.r[k]) > -1) rep++;
+      reps.push(rep);
+    }
+    return '<div class="trend-wrap">' +
+      trendBlock('和值走势', sums, '#e4393c', '') +
+      trendBlock('奇数个数', odds, '#f0b74a', ' 个') +
+      trendBlock('与上期重号', reps, '#4a8ef0', ' 个') +
+      '<div class="trend-axis"><span>' + issue(arr[0].i) + '</span><span>' +
+        issue(arr[arr.length - 1].i) + '</span></div>' +
+    '</div>';
+  }
+
+  function trendBlock(title, vals, color, unit) {
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    return '<div class="trend-block">' +
+      '<div class="trend-head"><span>' + title + '</span>' +
+        '<span class="trend-meta">最新 <b>' + vals[vals.length - 1] + unit + '</b> · 均 ' +
+          avg.toFixed(1) + ' · ' + mn + '–' + mx + '</span></div>' +
+      svgLine(vals, color) +
+    '</div>';
+  }
+
+  function svgLine(vals, color) {
+    var w = 300, h = 76, pad = 5, n = vals.length;
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    if (mx === mn) mx = mn + 1;
+    var pts = vals.map(function (v, i) {
+      var x = n === 1 ? w / 2 : pad + (w - pad * 2) * i / (n - 1);
+      var y = h - pad - (h - pad * 2) * (v - mn) / (mx - mn);
+      return [x.toFixed(1), y.toFixed(1)];
+    });
+    return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="trend-svg">' +
+      '<polyline points="' + pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') +
+        '" fill="none" stroke="' + color + '" stroke-width="1.6" stroke-linejoin="round" ' +
+        'stroke-linecap="round"/>' +
+      pts.map(function (p) {
+        return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="1.4" fill="' + color + '"/>';
+      }).join('') +
+    '</svg>';
   }
 
   /* ---------------- 下期开奖倒计时 ---------------- */
@@ -1051,6 +1108,42 @@
       '<div class="detail__note">最近开出：' + (recent.length ? recent.join('、') : '从未开出') + '</div>';
     $('#modal').hidden = false;
     document.body.style.overflow = 'hidden';
+  }
+
+  /* ---------------- 推荐战绩账本（CI 预生成） ---------------- */
+  function ensureAdviceLog() {
+    if (state.adviceLog !== undefined) return;
+    state.adviceLog = null;
+    if (typeof fetch !== 'function') return;
+    fetch('data/advice_log.json').then(function (r) {
+      return r && r.ok !== false ? r.json() : null;
+    }).then(function (j) {
+      state.adviceLog = j;
+      renderAdviceLog();
+    }).catch(function () {});
+  }
+
+  function renderAdviceLog() {
+    var wrap = $('#adviceLogCard');
+    if (!wrap) return;
+    var j = state.adviceLog, g = state.game, c = cfg();
+    var d = j && j.games && j.games[g];
+    if (!d || !d.items || !d.items.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    var expect = j.rndExpect && j.rndExpect[g];
+    $('#adviceLogDesc').innerHTML = '近 ' + d.window + ' 期平均命中 <b>' + d.avgR + '</b> 个' +
+      c.redLabel + '、<b>' + d.avgB + '</b> 个' + c.blueLabel +
+      '。由 CI 在开奖后自动生成，只用当期之前的数据计算' +
+      (expect ? '，纯随机期望约 ' + expect + ' 个' + c.redLabel : '') + '。';
+    $('#adviceLogList').innerHTML = d.items.map(function (it) {
+      var hot = it.hr + it.hb >= 2;
+      return '<div class="log-row">' +
+        '<span class="log-issue">' + issue(it.i) + '</span>' +
+        '<span class="log-balls">' + it.r.map(pad2).join(' ') + ' <i>+</i> ' +
+          it.b.map(pad2).join(' ') + '</span>' +
+        '<span class="log-hit' + (hot ? ' is-hot' : '') + '">' + it.hr + '+' + it.hb + '</span>' +
+      '</div>';
+    }).join('');
   }
 
   /* ---------------- 守号（我的号码） ---------------- */
@@ -1337,7 +1430,7 @@
       $('#drawList').innerHTML = Array(4).join('<div class="skeleton" style="height:74px"></div>');
       $('#latestCard').innerHTML = '<div class="skeleton" style="height:96px"></div>';
     }
-    loadGame(key, function () { renderAll(); window.scrollTo(0, 0); });
+    loadGame(key, function () { renderAll(); renderAdviceLog(); window.scrollTo(0, 0); });
   }
 
   function switchView(view) {
@@ -1348,6 +1441,7 @@
     });
     window.scrollTo(0, 0);
     if (view === 'advice' && !state.advice) computeAdvice();
+    if (view === 'advice') { ensureAdviceLog(); renderAdviceLog(); }
     if (view === 'stats') renderStats();
     if (view === 'pick') renderPickHistory();
     if (view === 'tickets') renderTickets();
@@ -1563,6 +1657,23 @@
         });
       }).catch(function () {});
     }
+  }
+
+  /* Node 端（tools/gen_advice.js）调用：注入指定期以前的数据并计算推荐 */
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      recommend: function (g, draws) {
+        store[g] = { meta: {}, draws: draws };
+        statsCache[g] = null;
+        state.game = g;
+        state.year = 'all';
+        state.q = '';
+        state.adviceMode = 'stat';
+        state.advice = null;
+        computeAdvice();
+        return state.advice;
+      }
+    };
   }
 
   boot();

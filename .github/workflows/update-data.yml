@@ -1,6 +1,6 @@
 name: 更新开奖数据（双色球/大乐透）
 
-# 每周二、四、日 北京时间 22:30 自动拉取最新开奖（开奖时间为 21:15）
+# 每周二、四、日 北京时间 22:30 自动拉取最新开奖（双色球 21:15 开奖）
 # 也可在 Actions 页面手动点击 Run workflow
 on:
   schedule:
@@ -20,17 +20,24 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: 拉取并合并最新开奖（双色球 + 大乐透）
         run: python3 tools/update_data.py
 
+      - name: 生成推荐战绩账本
+        run: node tools/gen_advice.js
+
       - name: 提交变更
         run: |
-          if [ -z "$(git status --porcelain data/ssq.json)" ]; then
-            echo "没有新开奖，跳过提交"
+          if [ -z "$(git status --porcelain data/)" ]; then
+            echo "数据无变化，跳过提交"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/ssq.json
-          git commit -m "chore: 更新开奖数据 $(date -u +%Y-%m-%d)"
+          git add data/
+          git commit -m "chore: 更新开奖数据与推荐战绩 $(date -u +%Y-%m-%d)"
           git push
