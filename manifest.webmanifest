@@ -1,7 +1,7 @@
 {
-  "name": "双色球 · 开奖记录与选号助手",
-  "short_name": "双色球",
-  "description": "双色球全部历史开奖记录查询、随机选号与基于历史数据的号码推荐。",
+  "name": "双色球 · 大乐透 开奖记录与选号助手",
+  "short_name": "彩票助手",
+  "description": "双色球、大乐透全部历史开奖记录查询、随机选号与基于历史数据的号码推荐。",
   "lang": "zh-CN",
   "dir": "ltr",
   "start_url": "./index.html",

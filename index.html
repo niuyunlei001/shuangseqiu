@@ -2,14 +2,14 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>双色球 · 开奖记录与选号助手</title>
+<title>双色球 · 大乐透 · 开奖记录与选号助手</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0b0e14">
-<meta name="description" content="双色球全部历史开奖记录查询、随机选号与基于历史数据的号码推荐。">
+<meta name="description" content="双色球、大乐透全部历史开奖记录查询、随机选号与基于历史数据的号码推荐。">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="双色球">
+<meta name="apple-mobile-web-app-title" content="彩票助手">
 <meta name="format-detection" content="telephone=no">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
@@ -31,12 +31,16 @@
   <div class="app-header__row">
     <div class="brand">
       <span class="brand__dot"></span>
-      <h1>双色球</h1>
+      <h1 id="brandName">双色球</h1>
       <span class="brand__sub">开奖记录 · 选号助手</span>
     </div>
     <div class="header-meta" id="headerMeta">
       <span class="pulse"></span>
     </div>
+  </div>
+  <div class="game-switch" id="gameSwitch">
+    <button data-game="ssq" class="is-active">双色球</button>
+    <button data-game="dlt">大乐透</button>
   </div>
 </header>
 
@@ -66,7 +70,7 @@
 
   <section class="view" id="view-pick" data-view="pick" hidden>
     <div class="card hero-card">
-      <div class="hero-card__label">机选一注</div>
+      <div class="hero-card__label" id="heroLabel">机选一注</div>
       <div id="pickBalls" class="ball-row ball-row--xl"></div>
       <div class="hero-card__meta" id="pickMeta">红球 33 选 6 · 蓝球 16 选 1 · 单注 2 元</div>
       <div class="btn-row">
@@ -107,7 +111,7 @@
 
     <div class="section-title">模型回测</div>
     <div class="card backtest" id="backtestCard">
-      <p class="muted backtest__desc">用同一套算法回测最近 30 期，检验它在历史数据上的真实表现。</p>
+      <p class="muted backtest__desc" id="backtestDesc">用同一套算法回测最近 30 期，检验它在历史数据上的真实表现。</p>
       <button class="btn btn--block" id="backtestBtn">运行回测</button>
       <div id="backtestResult" hidden></div>
     </div>

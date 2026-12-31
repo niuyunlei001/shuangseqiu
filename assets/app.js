@@ -1,12 +1,29 @@
-/* 双色球 · 开奖记录 / 选号 / 推荐 / 统计 */
+/* 双色球 / 大乐透 · 开奖记录 / 选号 / 推荐 / 统计 */
 (function () {
   'use strict';
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  var GAMES = {
+    ssq: {
+      key: 'ssq', name: '双色球', file: 'data/ssq.json',
+      red: { count: 6, max: 33 }, blue: { count: 1, max: 16 },
+      redLabel: '红球', blueLabel: '蓝球',
+      sumMin: 75, sumMax: 130, sumLo: 85, sumHi: 110,
+      oddMin: 2, oddMax: 4, maxDup: 2
+    },
+    dlt: {
+      key: 'dlt', name: '大乐透', file: 'data/dlt.json',
+      red: { count: 5, max: 35 }, blue: { count: 2, max: 12 },
+      redLabel: '前区', blueLabel: '后区',
+      sumMin: 45, sumMax: 155, sumLo: 70, sumHi: 110,
+      oddMin: 1, oddMax: 4, maxDup: 2
+    }
+  };
+
   var state = {
-    data: null,
+    game: 'ssq',
     view: 'records',
     year: 'all',
     q: '',
@@ -14,9 +31,14 @@
     pageSize: 30,
     pickHistory: [],
     advice: null,
-    seg: 'red',
-    backtest: null
+    seg: 'red'
   };
+
+  var store = {};          // { ssq: {meta, draws}, dlt: {...} }
+  var loading = {};
+
+  function cfg() { return GAMES[state.game]; }
+  function data() { return store[state.game]; }
 
   /* ---------------- utils ---------------- */
   function issue(code) { return '20' + code; }
@@ -55,46 +77,78 @@
     catch (e) { toast('复制失败，请长按选择'); }
     document.body.removeChild(ta);
   }
+  function ticketText(t) {
+    return t.r.map(pad2).join(' ') + ' + ' + t.b.map(pad2).join(' ');
+  }
 
   /* ---------------- 号码球 ---------------- */
   function ballHTML(n, color, size) {
     return '<span class="ball ' + color + ' ' + (size || 'sm') + '">' + pad2(n) + '</span>';
   }
-  function ticketHTML(reds, blue, size) {
+  function ticketHTML(reds, blues, size) {
     var h = '';
     for (var i = 0; i < reds.length; i++) h += ballHTML(reds[i], 'red', size);
-    return h + '<span class="plus">+</span>' + ballHTML(blue, 'blue', size);
+    h += '<span class="plus">+</span>';
+    for (var j = 0; j < blues.length; j++) h += ballHTML(blues[j], 'blue', size);
+    return h;
   }
 
   /* ---------------- 数据加载 ---------------- */
-  function load() {
-    $('#drawList').innerHTML = Array(6).join('<div class="skeleton" style="height:74px"></div>');
-    fetch('data/ssq.json')
+  function loadGame(key, cb) {
+    if (store[key]) { cb && cb(); return; }
+    if (loading[key]) return;
+    loading[key] = true;
+    fetch(GAMES[key].file)
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        state.data = d;
-        init();
+        store[key] = d;
+        loading[key] = false;
+        cb && cb();
       })
       .catch(function () {
-        $('#drawList').innerHTML = '<div class="empty">数据加载失败，请检查网络后重新打开</div>';
+        loading[key] = false;
+        toast('数据加载失败，请检查网络');
       });
   }
 
-  function init() {
-    var meta = state.data.meta;
-    $('#headerMeta').innerHTML = '<span class="pulse"></span>最新 ' + meta.latestIssue;
+  function boot() {
+    $('#drawList').innerHTML = Array(6).join('<div class="skeleton" style="height:74px"></div>');
+    loadGame('ssq', function () {
+      renderAll();
+      bindEvents();
+      registerSW();
+      checkInstallTip();
+      // 后台预取另一彩种，切换时无需等待
+      setTimeout(function () { loadGame('dlt'); }, 1200);
+    });
+  }
+
+  function renderAll() {
+    var d = data();
+    $('#brandName').textContent = cfg().name;
+    $('#headerMeta').innerHTML = '<span class="pulse"></span>最新 ' + d.meta.latestIssue;
     renderLatest();
     buildYearChips();
     renderRecords(true);
-    bindEvents();
     renderPick();
-    registerSW();
-    checkInstallTip();
+    state.advice = null;
+    if (state.view === 'advice') computeAdvice();
+    if (state.view === 'stats') { renderStats(); }
+    updateStaticLabels();
+  }
+
+  function updateStaticLabels() {
+    var c = cfg();
+    $$('#statsSeg button').forEach(function (b) {
+      var map = { red: c.redLabel, blue: c.blueLabel, miss: '遗漏', sum: '和值' };
+      b.textContent = map[b.dataset.seg];
+    });
   }
 
   /* ---------------- 记录页 ---------------- */
   function renderLatest() {
-    var d = state.data.draws[0];
+    var d = data().draws[0];
+    var c = cfg();
     var sum = d.r.reduce(function (a, b) { return a + b; }, 0);
     $('#latestCard').innerHTML =
       '<div class="latest-card__top">' +
@@ -108,18 +162,19 @@
         '<span>奖池 <b>' + money(d.p) + '</b></span>' +
       '</div>';
 
-    var updated = state.data.meta.generatedAt || d.d;
+    var updated = data().meta.generatedAt || d.d;
     $('#dataStamp').innerHTML =
       '数据截至 <b>' + d.d + '</b> 第 ' + issue(d.i) + ' 期 · 更新于 <b>' + updated + '</b>';
+    if (c.red.count !== 6) { /* 保持结构一致，无额外分支 */ }
   }
 
   function years() {
     var set = {}, arr = [];
-    state.data.draws.forEach(function (d) {
+    data().draws.forEach(function (d) {
       var y = '20' + d.i.slice(0, 2);
       if (!set[y]) { set[y] = 1; arr.push(y); }
     });
-    return arr; // 已是倒序（数据为最新在前）
+    return arr;
   }
 
   function buildYearChips() {
@@ -133,7 +188,7 @@
   function filtered() {
     var q = state.q.trim().toLowerCase();
     var y = state.year;
-    return state.data.draws.filter(function (d) {
+    return data().draws.filter(function (d) {
       if (y !== 'all' && ('20' + d.i.slice(0, 2)) !== y) return false;
       if (!q) return true;
       return issue(d.i).indexOf(q) > -1 || d.d.indexOf(q) > -1;
@@ -146,7 +201,8 @@
     var shown = list.slice(0, state.page * state.pageSize);
 
     $('#listCount').textContent = '共 ' + fmtNum(list.length) + ' 期';
-    $('#listHint').textContent = state.year === 'all' ? '2003 年至今' : state.year + ' 年';
+    $('#listHint').textContent = state.year === 'all'
+      ? (data().meta.first.slice(0, 4) + ' 年至今') : state.year + ' 年';
 
     if (!list.length) {
       $('#drawList').innerHTML = '';
@@ -163,7 +219,7 @@
           '<div class="draw-item__head">' +
             '<span class="draw-item__issue">第 ' + issue(d.i) + ' 期</span>' +
             '<span class="draw-item__date">' + d.d + '</span>' +
-            (d.i === state.data.draws[0].i ? '<span class="badge badge--gray">最新</span>' : '') +
+            (d.i === data().draws[0].i ? '<span class="badge badge--gray">最新</span>' : '') +
           '</div>' +
           '<div class="draw-item__balls">' + ticketHTML(d.r, d.b, 'sm') + '</div>' +
         '</div>' +
@@ -175,13 +231,15 @@
   }
 
   function openDetail(code) {
-    var draws = state.data.draws;
-    var idx = draws.findIndex(function (d) { return d.i === code; });
+    var draws = data().draws;
+    var idx = -1;
+    for (var i = 0; i < draws.length; i++) { if (draws[i].i === code) { idx = i; break; } }
     if (idx < 0) return;
     var d = draws[idx];
     var prev = draws[idx + 1];
     var sum = d.r.reduce(function (a, b) { return a + b; }, 0);
     var odd = d.r.filter(function (n) { return n % 2; }).length;
+    var c = cfg();
 
     var repeat = '';
     if (prev) {
@@ -194,7 +252,7 @@
     $('#sheetBody').innerHTML =
       '<div class="detail__head">' +
         '<div><div class="detail__issue">第 ' + issue(d.i) + ' 期</div>' +
-        '<div class="detail__date">' + d.d + ' ' + weekday(d.d) + '</div></div>' +
+        '<div class="detail__date">' + d.d + ' ' + weekday(d.d) + ' · ' + c.name + '</div></div>' +
         '<span class="badge">开奖号码</span>' +
       '</div>' +
       '<div class="detail__balls">' + ticketHTML(d.r, d.b, 'lg') + '</div>' +
@@ -205,10 +263,10 @@
         cell('本期销售额', money(d.s), '全国合计') +
       '</div>' +
       '<div class="detail__grid" style="margin-top:8px">' +
-        cell('和值', String(sum), '号码总和') +
-        cell('奇偶比', odd + ':' + (6 - odd), '奇数:偶数') +
+        cell(c.redLabel + '和值', String(sum), '前区号码总和') +
+        cell('奇偶比', odd + ':' + (c.red.count - odd), '奇数:偶数') +
       '</div>' +
-      '<div class="detail__note">' + repeat + '<br>数据来源：中国福利彩票官方开奖公告</div>';
+      '<div class="detail__note">' + repeat + '<br>数据来源：' + c.name + '官方开奖公告</div>';
 
     $('#modal').hidden = false;
     document.body.style.overflow = 'hidden';
@@ -226,32 +284,47 @@
 
   /* ---------------- 选号页 ---------------- */
   function randomTicket() {
+    var c = cfg();
     var pool = [];
-    for (var i = 1; i <= 33; i++) pool.push(i);
+    for (var i = 1; i <= c.red.max; i++) pool.push(i);
     for (var j = pool.length - 1; j > 0; j--) {
       var k = Math.floor(Math.random() * (j + 1));
       var tmp = pool[j]; pool[j] = pool[k]; pool[k] = tmp;
     }
-    var reds = pool.slice(0, 6).sort(function (a, b) { return a - b; });
-    return { reds: reds, blue: 1 + Math.floor(Math.random() * 16) };
+    var reds = pool.slice(0, c.red.count).sort(function (a, b) { return a - b; });
+    return { r: reds, b: randomBlues(c) };
+  }
+
+  function randomBlues(c) {
+    var pool = [], out = [];
+    for (var i = 1; i <= c.blue.max; i++) pool.push(i);
+    for (var j = pool.length - 1; j > 0; j--) {
+      var k = Math.floor(Math.random() * (j + 1));
+      var tmp = pool[j]; pool[j] = pool[k]; pool[k] = tmp;
+    }
+    out = pool.slice(0, c.blue.count).sort(function (a, b) { return a - b; });
+    return out;
   }
 
   function renderPick() {
     if (!state.pickHistory.length) state.pickHistory.push(randomTicket());
+    var c = cfg();
     var t = state.pickHistory[0];
-    $('#pickBalls').innerHTML = ticketHTML(t.reds, t.blue, 'xl');
-    var sum = t.reds.reduce(function (a, b) { return a + b; }, 0);
-    var odd = t.reds.filter(function (n) { return n % 2; }).length;
-    $('#pickMeta').innerHTML = '红球 33 选 6 · 蓝球 16 选 1 · 单注 2 元<br>和值 ' + sum + ' · 奇偶 ' + odd + ':' + (6 - odd);
+    $('#pickBalls').innerHTML = ticketHTML(t.r, t.b, 'xl');
+    var sum = t.r.reduce(function (a, b) { return a + b; }, 0);
+    var odd = t.r.filter(function (n) { return n % 2; }).length;
+    $('#pickMeta').innerHTML = c.redLabel + ' ' + c.red.max + ' 选 ' + c.red.count +
+      ' · ' + c.blueLabel + ' ' + c.blue.max + ' 选 ' + c.blue.count + ' · 单注 2 元<br>' +
+      '和值 ' + sum + ' · 奇偶 ' + odd + ':' + (c.red.count - odd);
     renderPickHistory();
   }
 
   function renderPickHistory() {
     var list = state.pickHistory.slice(0, 8);
-    $('#pickHistoryHint').textContent = list.length ? '（本次会话）' : '';
+    $('#pickHistoryHint').textContent = list.length ? '（本次会话 · ' + cfg().name + '）' : '';
     $('#pickHistory').innerHTML = list.map(function (t, i) {
       return '<div class="ticket-item">' +
-        '<div class="ball-row">' + ticketHTML(t.reds, t.blue, 'sm') + '</div>' +
+        '<div class="ball-row">' + ticketHTML(t.r, t.b, 'sm') + '</div>' +
         '<button class="ticket-item__copy" data-copy="' + i + '">复制</button>' +
       '</div>';
     }).join('');
@@ -259,13 +332,14 @@
 
   /* ---------------- 推荐算法 ---------------- */
   function buildModel(draws, win) {
+    var c = cfg();
     win = win || 100;
-    var redFreq = new Array(34).fill(0);
-    var redAll = new Array(34).fill(0);
-    var redMiss = new Array(34).fill(draws.length);
-    var blueFreq = new Array(17).fill(0);
-    var blueAll = new Array(17).fill(0);
-    var blueMiss = new Array(17).fill(draws.length);
+    var redFreq = new Array(c.red.max + 1).fill(0);
+    var redAll = new Array(c.red.max + 1).fill(0);
+    var redMiss = new Array(c.red.max + 1).fill(draws.length);
+    var blueFreq = new Array(c.blue.max + 1).fill(0);
+    var blueAll = new Array(c.blue.max + 1).fill(0);
+    var blueMiss = new Array(c.blue.max + 1).fill(draws.length);
 
     for (var i = 0; i < draws.length; i++) {
       var d = draws[i];
@@ -275,13 +349,16 @@
         if (i < win) redFreq[n]++;
         if (redMiss[n] === draws.length) redMiss[n] = i;
       }
-      blueAll[d.b]++;
-      if (i < win) blueFreq[d.b]++;
-      if (blueMiss[d.b] === draws.length) blueMiss[d.b] = i;
+      for (var k = 0; k < d.b.length; k++) {
+        var bn = d.b[k];
+        blueAll[bn]++;
+        if (i < win) blueFreq[bn]++;
+        if (blueMiss[bn] === draws.length) blueMiss[bn] = i;
+      }
     }
 
-    function norm(arr, len) {
-      var max = 0, o = new Array(len).fill(0);
+    function norm(arr) {
+      var max = 0, o = new Array(arr.length).fill(0);
       for (var i = 1; i < arr.length; i++) if (arr[i] > max) max = arr[i];
       if (!max) max = 1;
       for (var k = 1; k < arr.length; k++) o[k] = arr[k] / max;
@@ -290,10 +367,10 @@
     var rf = norm(redFreq), rm = norm(redMiss), ra = norm(redAll);
     var bf = norm(blueFreq), bm = norm(blueMiss), ba = norm(blueAll);
 
-    var redW = new Array(34).fill(0);
-    var blueW = new Array(17).fill(0);
-    for (var x = 1; x <= 33; x++) redW[x] = 0.5 * rf[x] + 0.35 * rm[x] + 0.15 * ra[x];
-    for (var y = 1; y <= 16; y++) blueW[y] = 0.5 * bf[y] + 0.35 * bm[y] + 0.15 * ba[y];
+    var redW = new Array(c.red.max + 1).fill(0);
+    var blueW = new Array(c.blue.max + 1).fill(0);
+    for (var x = 1; x <= c.red.max; x++) redW[x] = 0.5 * rf[x] + 0.35 * rm[x] + 0.15 * ra[x];
+    for (var y = 1; y <= c.blue.max; y++) blueW[y] = 0.5 * bf[y] + 0.35 * bm[y] + 0.15 * ba[y];
 
     return {
       win: Math.min(win, draws.length),
@@ -320,38 +397,40 @@
     return 1;
   }
 
-  function zone(n) { return n <= 11 ? 0 : (n <= 22 ? 1 : 2); }
+  function zoneOf(n, max) { return Math.min(2, Math.floor((n - 1) / (max / 3))); }
 
   function structureOk(reds, lastReds) {
+    var c = cfg();
     var sum = 0, odd = 0, z = [0, 0, 0], consec = 0;
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < reds.length; i++) {
       sum += reds[i];
       if (reds[i] % 2) odd++;
-      z[zone(reds[i])]++;
+      z[zoneOf(reds[i], c.red.max)]++;
       if (i && reds[i] - reds[i - 1] === 1) consec++;
     }
-    if (sum < 75 || sum > 130) return false;
-    if (odd < 2 || odd > 4) return false;
+    if (sum < c.sumMin || sum > c.sumMax) return false;
+    if (odd < c.oddMin || odd > c.oddMax) return false;
     if (z[0] < 1 || z[1] < 1 || z[2] < 1) return false;
     if (z[0] > 3 || z[1] > 3 || z[2] > 3) return false;
     if (consec > 1) return false;
     if (lastReds && lastReds.length) {
       var dup = reds.filter(function (n) { return lastReds.indexOf(n) > -1; }).length;
-      if (dup > 2) return false;
+      if (dup > c.maxDup) return false;
     }
     return true;
   }
 
   function scoreTicket(reds, model, lastReds) {
+    var c = cfg();
     var s = 0, sum = 0, odd = 0;
     for (var i = 0; i < reds.length; i++) {
       s += model.redW[reds[i]];
       sum += reds[i];
       if (reds[i] % 2) odd++;
     }
-    if (sum >= 85 && sum <= 110) s += 1.1;
-    else if (sum >= 80 && sum <= 120) s += 0.5;
-    if (odd === 3) s += 0.35;
+    if (sum >= c.sumLo && sum <= c.sumHi) s += 1.1;
+    else if (sum >= c.sumMin && sum <= c.sumMax) s += 0.5;
+    if (odd === Math.round(c.red.count / 2)) s += 0.35;
     if (lastReds && lastReds.length) {
       var dup = reds.filter(function (n) { return lastReds.indexOf(n) > -1; }).length;
       if (dup === 0) s += 0.18;
@@ -370,49 +449,53 @@
   }
 
   function generate(draws, count, candidates, win) {
+    var c = cfg();
     var model = buildModel(draws, win || 100);
     var lastReds = draws.length ? draws[0].r : null;
     var pool = [];
     var seen = {};
 
-    for (var c = 0; c < candidates; c++) {
+    for (var n = 0; n < candidates; n++) {
       var used = {}, reds = [];
-      for (var k = 0; k < 6; k++) {
-        var n = weightedPick(model.redW, used, 33);
-        used[n] = 1;
-        reds.push(n);
+      for (var k = 0; k < c.red.count; k++) {
+        var num = weightedPick(model.redW, used, c.red.max);
+        used[num] = 1;
+        reds.push(num);
       }
       reds.sort(function (a, b) { return a - b; });
       if (!structureOk(reds, lastReds)) continue;
       var key = reds.join(',');
       if (seen[key]) continue;
       seen[key] = 1;
-      pool.push({ reds: reds, score: scoreTicket(reds, model, lastReds) });
+      pool.push({ r: reds, score: scoreTicket(reds, model, lastReds) });
     }
 
     pool.sort(function (a, b) { return b.score - a.score; });
 
-    // 极端兜底：若约束过严没有候选，则退化为纯随机组合
     if (!pool.length) {
       for (var p = 0; p < count; p++) {
         var fb = {}, fr = [];
-        while (fr.length < 6) {
-          var m = 1 + Math.floor(Math.random() * 33);
+        while (fr.length < c.red.count) {
+          var m = 1 + Math.floor(Math.random() * c.red.max);
           if (!fb[m]) { fb[m] = 1; fr.push(m); }
         }
-        pool.push({ reds: fr.sort(function (a, b) { return a - b; }), score: 0 });
+        pool.push({ r: fr.sort(function (a, b) { return a - b; }), score: 0 });
       }
     }
 
-    // 蓝球排序
     var blueRank = [];
-    for (var b = 1; b <= 16; b++) blueRank.push(b);
-    blueRank.sort(function (a, b) { return model.blueW[b] - model.blueW[a]; });
+    for (var b = 1; b <= c.blue.max; b++) blueRank.push(b);
+    blueRank.sort(function (x, y) { return model.blueW[y] - model.blueW[x]; });
 
     var result = [];
     for (var i = 0; i < count; i++) {
       if (!pool.length) break;
-      result.push({ reds: pool[i].reds, blue: blueRank[i % blueRank.length], score: pool[i].score });
+      var blues = blueRank.slice(0, c.blue.count).sort(function (a, b) { return a - b; });
+      if (i > 0) {
+        var rotated = blueRank.slice(i).concat(blueRank.slice(0, i));
+        blues = rotated.slice(0, c.blue.count).sort(function (a, b) { return a - b; });
+      }
+      result.push({ r: pool[i].r, b: blues, score: pool[i].score });
     }
     return { tickets: result, model: model, blueRank: blueRank, lastReds: lastReds };
   }
@@ -425,27 +508,30 @@
   }
 
   function computeAdvice() {
-    var draws = state.data.draws;
+    var c = cfg();
+    var draws = data().draws;
     var res = generate(draws, 5, 2600, 100);
     var t = res.tickets[0];
     var model = res.model;
 
     var hot = topN(model.redFreq, 3).map(function (n) { return { n: n, c: model.redFreq[n] }; });
     var cold = topN(model.redMiss, 3).map(function (n) { return { n: n, c: model.redMiss[n] }; });
-    var sum = t.reds.reduce(function (a, b) { return a + b; }, 0);
-    var odd = t.reds.filter(function (n) { return n % 2; }).length;
+    var sum = t.r.reduce(function (a, b) { return a + b; }, 0);
+    var odd = t.r.filter(function (n) { return n % 2; }).length;
     var z = [0, 0, 0];
-    t.reds.forEach(function (n) { z[zone(n)]++; });
-    var dup = res.lastReds ? t.reds.filter(function (n) { return res.lastReds.indexOf(n) > -1; }).length : 0;
-    var share = sumRangeShare(draws, 100, 85, 110);
+    t.r.forEach(function (n) { z[zoneOf(n, c.red.max)]++; });
+    var dup = res.lastReds ? t.r.filter(function (n) { return res.lastReds.indexOf(n) > -1; }).length : 0;
+    var share = sumRangeShare(draws, 100, c.sumLo, c.sumHi);
+    var blueMain = t.b[0];
 
     state.advice = {
       tickets: res.tickets,
       factors: {
         hot: hot, cold: cold, sum: sum, odd: odd, zone: z, dup: dup, share: share,
-        blue: t.blue, blueFreq: model.blueFreq[t.blue], blueMiss: model.blueMiss[t.blue],
+        blue: blueMain, blueFreq: model.blueFreq[blueMain], blueMiss: model.blueMiss[blueMain],
         win: model.win, total: draws.length,
-        lastIssue: issue(draws[0].i)
+        sumLo: c.sumLo, sumHi: c.sumHi, count: c.red.count,
+        redLabel: c.redLabel, blueLabel: c.blueLabel
       }
     };
     renderAdvice();
@@ -457,15 +543,15 @@
     var main = a.tickets[0], f = a.factors;
 
     $('#adviceIssue').textContent = '下一期 · 尚未开奖';
-    $('#adviceMain').innerHTML = ticketHTML(main.reds, main.blue, 'xl');
-    $('#adviceSub').innerHTML = '和值 <b style="color:var(--text)">' + f.sum + '</b> · 奇偶 ' + f.odd + ':' + (6 - f.odd) +
+    $('#adviceMain').innerHTML = ticketHTML(main.r, main.b, 'xl');
+    $('#adviceSub').innerHTML = '和值 <b style="color:var(--text)">' + f.sum + '</b> · 奇偶 ' + f.odd + ':' + (f.count - f.odd) +
       ' · 三区 ' + f.zone.join(':') + ' · 与上期重号 ' + f.dup + ' 个';
 
     var alts = a.tickets.slice(1);
     $('#adviceAlts').innerHTML = alts.length ? alts.map(function (t, i) {
       return '<div class="ticket-item ticket-item--alt">' +
         '<span style="font-size:11px;color:var(--text-3);width:26px">备' + (i + 1) + '</span>' +
-        '<div class="ball-row">' + ticketHTML(t.reds, t.blue, 'sm') + '</div>' +
+        '<div class="ball-row">' + ticketHTML(t.r, t.b, 'sm') + '</div>' +
         '<button class="ticket-item__copy" data-copy-adv="' + (i + 1) + '">复制</button>' +
       '</div>';
     }).join('') : '<div class="muted">暂无备选</div>';
@@ -475,11 +561,11 @@
 
     $('#adviceFactors').innerHTML =
       factor('分析样本', '近 ' + f.win + ' 期', '全量 ' + fmtNum(f.total) + ' 期历史数据', 'wide') +
-      factor('热号（出现最多）', hotTxt, '近' + f.win + '期统计') +
+      factor('热号（' + f.redLabel + '出现最多）', hotTxt, '近' + f.win + '期统计') +
       factor('冷号（遗漏最久）', coldTxt, '距上次开出') +
-      factor('和值', String(f.sum), '近' + f.win + '期有 ' + f.share + '% 的和值落在 85–110') +
-      factor('奇偶 / 三区', f.odd + ':' + (6 - f.odd), '三区 ' + f.zone.join(':')) +
-      factor('蓝球 ' + pad2(f.blue),
+      factor('和值', String(f.sum), '近' + f.win + '期有 ' + f.share + '% 落在 ' + f.sumLo + '–' + f.sumHi) +
+      factor('奇偶 / 三区', f.odd + ':' + (f.count - f.odd), '三区 ' + f.zone.join(':')) +
+      factor(f.blueLabel + ' ' + pad2(f.blue),
         '近' + f.win + '期 ' + f.blueFreq + ' 次',
         '已连续 ' + f.blueMiss + ' 期未出', 'wide');
   }
@@ -494,7 +580,8 @@
 
   /* ---------------- 回测 ---------------- */
   function runBacktest(periods) {
-    var draws = state.data.draws;
+    var c = cfg();
+    var draws = data().draws;
     periods = Math.min(periods || 30, draws.length - 120);
     var redTotal = 0, blueHit = 0, best = 0, four = 0;
     for (var i = 0; i < periods; i++) {
@@ -503,41 +590,46 @@
       if (!res.tickets.length) continue;
       var t = res.tickets[0];
       var actual = draws[i];
-      var hit = t.reds.filter(function (n) { return actual.r.indexOf(n) > -1; }).length;
+      var hit = t.r.filter(function (n) { return actual.r.indexOf(n) > -1; }).length;
       redTotal += hit;
       if (hit >= 4) four++;
       if (hit > best) best = hit;
-      if (t.blue === actual.b) blueHit++;
+      var bhit = t.b.filter(function (n) { return actual.b.indexOf(n) > -1; }).length;
+      if (bhit === c.blue.count) blueHit++;
     }
     return {
       periods: periods,
       avgRed: (redTotal / periods).toFixed(2),
-      redTotal: redTotal,
-      blueHit: blueHit,
       four: four,
-      best: best
+      best: best,
+      blueHit: blueHit,
+      redCount: c.red.count, blueCount: c.blue.count,
+      redMax: c.red.max
     };
   }
 
   function renderBacktest(bt) {
-    var expectRed = (6 * 6 / 33).toFixed(2);
-    var expectBlue = (bt.periods / 16).toFixed(1);
+    var expectRed = (bt.redCount * bt.redCount / bt.redMax).toFixed(2);
+    var expectBlue = (bt.periods / Math.pow(GAMES[state.game].blue.max, bt.blueCount)).toFixed(1);
     $('#backtestResult').innerHTML =
       '<div class="bt-row"><span>回测期数</span><b>' + bt.periods + ' 期</b></div>' +
-      '<div class="bt-row"><span>红球平均命中</span><b>' + bt.avgRed + ' 个/期</b></div>' +
-      '<div class="bt-row"><span>红球命中 4 个以上</span><b>' + bt.four + ' 期</b></div>' +
-      '<div class="bt-row"><span>单期最多命中红球</span><b>' + bt.best + ' 个</b></div>' +
-      '<div class="bt-row"><span>蓝球命中</span><b>' + bt.blueHit + ' 期</b></div>' +
-      '<p class="muted" style="margin:10px 0 0">纯随机机选的红球期望命中约 ' + expectRed +
-      ' 个/期，蓝球约 ' + expectBlue + ' 期命中一次。回测结果若接近或低于该值，说明任何统计方法都无法突破随机性。</p>';
+      '<div class="bt-row"><span>' + cfg().redLabel + '平均命中</span><b>' + bt.avgRed + ' 个/期</b></div>' +
+      '<div class="bt-row"><span>' + cfg().redLabel + '命中 4 个以上</span><b>' + bt.four + ' 期</b></div>' +
+      '<div class="bt-row"><span>单期最多命中</span><b>' + bt.best + ' 个</b></div>' +
+      '<div class="bt-row"><span>' + cfg().blueLabel + '全中</span><b>' + bt.blueHit + ' 期</b></div>' +
+      '<p class="muted" style="margin:10px 0 0">纯随机机选的平均命中约 ' + expectRed +
+      ' 个/期。回测结果若接近该值，说明任何统计方法都无法突破随机性。</p>';
     $('#backtestResult').hidden = false;
   }
 
   /* ---------------- 统计页 ---------------- */
+  var statsCache = {};
+
   function computeStats() {
-    var draws = state.data.draws;
-    var red = new Array(34).fill(0), blue = new Array(17).fill(0);
-    var redMiss = new Array(34).fill(draws.length), blueMiss = new Array(17).fill(draws.length);
+    var c = cfg();
+    var draws = data().draws;
+    var red = new Array(c.red.max + 1).fill(0), blue = new Array(c.blue.max + 1).fill(0);
+    var redMiss = new Array(c.red.max + 1).fill(draws.length), blueMiss = new Array(c.blue.max + 1).fill(draws.length);
     for (var i = 0; i < draws.length; i++) {
       var d = draws[i];
       for (var j = 0; j < d.r.length; j++) {
@@ -545,51 +637,52 @@
         red[n]++;
         if (redMiss[n] === draws.length) redMiss[n] = i;
       }
-      blue[d.b]++;
-      if (blueMiss[d.b] === draws.length) blueMiss[d.b] = i;
+      for (var k = 0; k < d.b.length; k++) {
+        var bn = d.b[k];
+        blue[bn]++;
+        if (blueMiss[bn] === draws.length) blueMiss[bn] = i;
+      }
     }
-    // 和值分布（按 10 分桶）
     var buckets = {};
     draws.forEach(function (d) {
       var s = d.r.reduce(function (a, b) { return a + b; }, 0);
-      var k = Math.floor(s / 10) * 10;
-      buckets[k] = (buckets[k] || 0) + 1;
+      var key = Math.floor(s / 10) * 10;
+      buckets[key] = (buckets[key] || 0) + 1;
     });
     return { red: red, blue: blue, redMiss: redMiss, blueMiss: blueMiss, buckets: buckets, total: draws.length };
   }
 
-  var statsCache = null;
-
   function renderStats() {
-    if (!statsCache) statsCache = computeStats();
-    var s = statsCache;
+    var c = cfg();
+    if (!statsCache[state.game]) statsCache[state.game] = computeStats();
+    var s = statsCache[state.game];
     var html = '';
 
     if (state.seg === 'red') {
       var order = [];
-      for (var i = 1; i <= 33; i++) order.push(i);
+      for (var i = 1; i <= c.red.max; i++) order.push(i);
       order.sort(function (a, b) { return s.red[b] - s.red[a]; });
-      var mn = s.red[order[32]], mx = s.red[order[0]];
+      var mn = s.red[order[order.length - 1]], mx = s.red[order[0]];
       html = '<div class="bar-list">' + order.map(function (n) {
         return barRow(pad2(n), ratio(s.red[n], mn, mx), 'red', s.red[n] + ' 次');
       }).join('') + '</div>';
-      $('#statsNote').textContent = '统计范围：全部 ' + fmtNum(s.total) + ' 期。理论平均每个红球出现 ' +
-        Math.round(s.total * 6 / 33) + ' 次，最高与最低仅差 ' + (mx - mn) + ' 次。';
+      $('#statsNote').textContent = '统计范围：全部 ' + fmtNum(s.total) + ' 期。理论平均每个' + c.redLabel +
+        '出现 ' + Math.round(s.total * c.red.count / c.red.max) + ' 次，最高与最低相差 ' + (mx - mn) + ' 次。';
     } else if (state.seg === 'blue') {
       var order2 = [];
-      for (var j = 1; j <= 16; j++) order2.push(j);
+      for (var j = 1; j <= c.blue.max; j++) order2.push(j);
       order2.sort(function (a, b) { return s.blue[b] - s.blue[a]; });
-      var mn2 = s.blue[order2[15]], mx2 = s.blue[order2[0]];
+      var mn2 = s.blue[order2[order2.length - 1]], mx2 = s.blue[order2[0]];
       html = '<div class="bar-list">' + order2.map(function (n) {
         return barRow(pad2(n), ratio(s.blue[n], mn2, mx2), 'blue', s.blue[n] + ' 次');
       }).join('') + '</div>';
-      $('#statsNote').textContent = '每期开出 1 个蓝球，理论平均每个蓝球出现 ' +
-        Math.round(s.total / 16) + ' 次（共 ' + fmtNum(s.total) + ' 期）。';
+      $('#statsNote').textContent = '每期开出 ' + c.blue.count + ' 个' + c.blueLabel + '，理论平均每个出现 ' +
+        Math.round(s.total * c.blue.count / c.blue.max) + ' 次（共 ' + fmtNum(s.total) + ' 期）。';
     } else if (state.seg === 'miss') {
       var order3 = [];
-      for (var k = 1; k <= 33; k++) order3.push(k);
+      for (var k = 1; k <= c.red.max; k++) order3.push(k);
       order3.sort(function (a, b) { return s.redMiss[b] - s.redMiss[a]; });
-      var mn3 = s.redMiss[order3[32]], mx3 = s.redMiss[order3[0]];
+      var mn3 = s.redMiss[order3[order3.length - 1]], mx3 = s.redMiss[order3[0]];
       html = '<div class="bar-list">' + order3.map(function (n) {
         return barRow(pad2(n), ratio(s.redMiss[n], mn3, mx3), 'red', s.redMiss[n] + ' 期');
       }).join('') + '</div>';
@@ -605,7 +698,7 @@
           Math.max(2, s.buckets[k] / maxV * 100) + '%"></div></div>' +
           '<span class="bar-row__val">' + pct + '%</span></div>';
       }).join('') + '</div>';
-      $('#statsNote').textContent = '和值 = 6 个红球之和。理论常见区间为 80–120。';
+      $('#statsNote').textContent = '和值 = ' + c.red.count + ' 个' + c.redLabel + '之和。';
     }
 
     $('#statsPanel').innerHTML = html;
@@ -625,7 +718,26 @@
     '</div>';
   }
 
-  /* ---------------- 交互绑定 ---------------- */
+  /* ---------------- 交互 ---------------- */
+  function switchGame(key) {
+    if (key === state.game && store[key]) return;
+    state.game = key;
+    state.advice = null;
+    state.pickHistory = [];
+    state.year = 'all';
+    state.q = '';
+    $('#searchInput').value = '';
+    $('#searchClear').hidden = true;
+    $$('#gameSwitch button').forEach(function (b) {
+      b.classList.toggle('is-active', b.dataset.game === key);
+    });
+    if (!store[key]) {
+      $('#drawList').innerHTML = Array(4).join('<div class="skeleton" style="height:74px"></div>');
+      $('#latestCard').innerHTML = '<div class="skeleton" style="height:96px"></div>';
+    }
+    loadGame(key, function () { renderAll(); window.scrollTo(0, 0); });
+  }
+
   function switchView(view) {
     state.view = view;
     $$('.view').forEach(function (el) { el.hidden = el.dataset.view !== view; });
@@ -639,12 +751,16 @@
   }
 
   function bindEvents() {
+    $('#gameSwitch').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-game]');
+      if (b) switchGame(b.dataset.game);
+    });
+
     $('#tabbar').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-view]');
       if (b) switchView(b.dataset.view);
     });
 
-    // 搜索
     var input = $('#searchInput');
     var timer = null;
     input.addEventListener('input', function () {
@@ -660,7 +776,6 @@
       renderRecords(true);
     });
 
-    // 年份
     $('#yearChips').addEventListener('click', function (e) {
       var b = e.target.closest('.chip');
       if (!b) return;
@@ -670,7 +785,6 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
 
-    // 列表点击
     $('#drawList').addEventListener('click', function (e) {
       var b = e.target.closest('.draw-item');
       if (b) openDetail(b.dataset.issue);
@@ -681,12 +795,10 @@
       renderRecords(false);
     });
 
-    // 详情关闭
     $('#modal').addEventListener('click', function (e) {
       if (e.target.hasAttribute('data-close') || e.target.closest('[data-close]')) closeSheet();
     });
 
-    // 选号
     $('#pickOne').addEventListener('click', function () {
       state.pickHistory.unshift(randomTicket());
       state.pickHistory = state.pickHistory.slice(0, 8);
@@ -701,37 +813,31 @@
     $('#pickHistory').addEventListener('click', function (e) {
       var b = e.target.closest('[data-copy]');
       if (!b) return;
-      var t = state.pickHistory[+b.dataset.copy];
-      copyText(t.reds.map(pad2).join(' ') + ' + ' + pad2(t.blue));
+      copyText(ticketText(state.pickHistory[+b.dataset.copy]));
     });
 
-    // 推荐
     $('#adviceRefresh').addEventListener('click', function () {
       computeAdvice();
       toast('已重新计算');
     });
     $('#adviceCopy').addEventListener('click', function () {
-      var t = state.advice.tickets[0];
-      copyText(t.reds.map(pad2).join(' ') + ' + ' + pad2(t.blue));
+      copyText(ticketText(state.advice.tickets[0]));
     });
     $('#adviceAlts').addEventListener('click', function (e) {
       var b = e.target.closest('[data-copy-adv]');
       if (!b) return;
-      var t = state.advice.tickets[+b.dataset.copyAdv];
-      copyText(t.reds.map(pad2).join(' ') + ' + ' + pad2(t.blue));
+      copyText(ticketText(state.advice.tickets[+b.dataset.copyAdv]));
     });
     $('#backtestBtn').addEventListener('click', function () {
       var btn = $('#backtestBtn');
       btn.disabled = true;
       btn.textContent = '计算中…';
       setTimeout(function () {
-        var bt = runBacktest(30);
-        renderBacktest(bt);
+        renderBacktest(runBacktest(30));
         btn.hidden = true;
       }, 30);
     });
 
-    // 统计分段
     $('#statsSeg').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-seg]');
       if (!b) return;
@@ -740,7 +846,6 @@
       renderStats();
     });
 
-    // 安装提示
     var tipClose = $('#installTipClose');
     if (tipClose) tipClose.addEventListener('click', function () {
       $('#installTip').hidden = true;
@@ -762,5 +867,5 @@
     }
   }
 
-  load();
+  boot();
 })();
