@@ -287,6 +287,33 @@ main{padding:2px 16px 0}
 .sw--blue{background:linear-gradient(90deg,rgba(47,128,237,.4),#2f80ed)}
 .legend p{margin:8px 0 0}
 
+/* ---------- 守号 ---------- */
+.ticket-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ticket-head__desc{font-size:11.5px;color:var(--text-3);margin-top:4px;line-height:1.4}
+.ticket-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 13px}
+.ticket-card--hit{border-color:rgba(245,196,81,.45);background:linear-gradient(180deg,rgba(245,196,81,.08),var(--surface))}
+.ticket-card__balls{margin-bottom:10px}
+.ticket-card__foot{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-top:9px;border-top:1px solid var(--line);font-size:11.5px;color:var(--text-3)}
+.ticket-card__stat b{color:var(--text-2);font-weight:600}
+.ticket-card__right{display:flex;align-items:center;gap:8px}
+.prize-tag{font-size:11px;font-weight:700;color:var(--gold);background:rgba(245,196,81,.12);
+  border:1px solid rgba(245,196,81,.3);padding:2px 7px;border-radius:6px;white-space:nowrap}
+.ticket-del{font-size:11.5px;color:var(--text-3);padding:4px 8px;border-radius:7px;
+  border:1px solid var(--line);background:rgba(255,255,255,.04)}
+.pick-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:9px 0 16px}
+.pick-num{aspect-ratio:1;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;
+  background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--text-2);transition:.12s}
+.pick-num.is-on{background:radial-gradient(circle at 32% 26%,#ff8f82,#e4393c 46%,#9d0f18);
+  color:#fff;border-color:transparent;box-shadow:0 3px 10px -6px rgba(228,57,60,.9)}
+.pick-num.is-on.blue{background:radial-gradient(circle at 32% 26%,#9ecbff,#2f80ed 46%,#123d96);
+  box-shadow:0 3px 10px -6px rgba(47,128,237,.9)}
+.pick-label{display:flex;align-items:baseline;justify-content:space-between;
+  font-size:12.5px;color:var(--text-2);font-weight:600}
+.pick-label span{font-size:11.5px;color:var(--text-3);font-weight:400}
+.btn:disabled{opacity:.45}
+
 /* ---------- tabbar ---------- */
 .tabbar{
   position:fixed;left:0;right:0;bottom:0;z-index:40;

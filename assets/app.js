@@ -134,6 +134,7 @@
     state.advice = null;
     if (state.view === 'advice') computeAdvice();
     if (state.view === 'stats') { renderStats(); }
+    renderTickets();
     updateStaticLabels();
   }
 
@@ -718,11 +719,131 @@
     '</div>';
   }
 
+  /* ---------------- 守号（我的号码） ---------------- */
+  var TICKET_KEY = 'ssq_tickets_v1';
+  var PRIZE_NAMES = {
+    ssq: ['未中奖', '一等奖', '二等奖', '三等奖', '四等奖', '五等奖', '六等奖'],
+    dlt: ['未中奖', '一等奖', '二等奖', '三等奖', '四等奖', '五等奖', '六等奖', '七等奖', '八等奖', '九等奖']
+  };
+
+  function ticketsAll() {
+    try { return JSON.parse(localStorage.getItem(TICKET_KEY)) || {}; }
+    catch (e) { return {}; }
+  }
+  function ticketsOf(g) { return ticketsAll()[g] || []; }
+  function saveTickets(g, list) {
+    var all = ticketsAll();
+    all[g] = list;
+    try { localStorage.setItem(TICKET_KEY, JSON.stringify(all)); }
+    catch (e) { toast('保存失败'); }
+  }
+  function todayKey() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function prizeOf(rh, bh, g) {
+    if (g === 'ssq') {
+      if (rh === 6 && bh === 1) return 1;
+      if (rh === 6) return 2;
+      if (rh === 5 && bh === 1) return 3;
+      if (rh === 5 || (rh === 4 && bh === 1)) return 4;
+      if (rh === 4 || (rh === 3 && bh === 1)) return 5;
+      if (bh === 1) return 6;
+      return 0;
+    }
+    if (rh === 5 && bh === 2) return 1;
+    if (rh === 5 && bh === 1) return 2;
+    if (rh === 5) return 3;
+    if (rh === 4 && bh === 2) return 4;
+    if (rh === 4 && bh === 1) return 5;
+    if (rh === 3 && bh === 2) return 6;
+    if (rh === 4) return 7;
+    if ((rh === 3 && bh === 1) || (rh === 2 && bh === 2)) return 8;
+    if (rh === 3 || (rh === 2 && bh === 1) || (rh === 1 && bh === 2) || bh === 2) return 9;
+    return 0;
+  }
+
+  function evaluateTicket(t) {
+    var g = state.game;
+    var draws = data().draws;
+    var total = 0, best = 0, bestDraw = null, last = null;
+    for (var i = draws.length - 1; i >= 0; i--) {
+      var d = draws[i];
+      if (d.d < t.ts) continue;
+      total++;
+      var rh = 0, bh = 0, k;
+      for (k = 0; k < t.r.length; k++) if (d.r.indexOf(t.r[k]) > -1) rh++;
+      for (k = 0; k < t.b.length; k++) if (d.b.indexOf(t.b[k]) > -1) bh++;
+      var p = prizeOf(rh, bh, g);
+      last = { d: d, rh: rh, bh: bh };
+      if (p && (!best || p < best)) { best = p; bestDraw = d; }
+    }
+    return { total: total, best: best, bestDraw: bestDraw, last: last };
+  }
+
+  function renderTickets() {
+    var g = state.game;
+    var list = ticketsOf(g);
+    $('#ticketEmpty').hidden = list.length > 0;
+    $('#ticketList').innerHTML = list.map(function (t, i) {
+      var ev = evaluateTicket(t);
+      var name = ev.best ? PRIZE_NAMES[g][ev.best] : '';
+      var lastTxt = ev.last
+        ? ('最近第 ' + issue(ev.last.d.i) + ' 期 · 中 ' + ev.last.rh + '+' + ev.last.bh)
+        : '等待开奖';
+      return '<div class="ticket-card' + (ev.best && ev.best <= 2 ? ' ticket-card--hit' : '') + '">' +
+        '<div class="ticket-card__balls"><div class="ball-row">' + ticketHTML(t.r, t.b, 'sm') + '</div></div>' +
+        '<div class="ticket-card__foot">' +
+          '<div class="ticket-card__stat">已跟 <b>' + ev.total + '</b> 期 · 投入 <b>' + (ev.total * 2) + '</b> 元<br>' +
+            lastTxt + '</div>' +
+          '<div class="ticket-card__right">' +
+            (name ? '<span class="prize-tag">最佳 ' + name + '</span>' : '<span class="muted">未中奖</span>') +
+            '<button class="ticket-del" data-del="' + i + '">删除</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function openPicker() {
+    state.picker = { r: [], b: [] };
+    renderPicker();
+    $('#modal').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function renderPicker() {
+    var c = cfg(), p = state.picker;
+    var rh = '', bh = '', i;
+    for (i = 1; i <= c.red.max; i++) {
+      rh += '<button class="pick-num' + (p.r.indexOf(i) > -1 ? ' is-on' : '') +
+        '" data-pick="r" data-num="' + i + '">' + pad2(i) + '</button>';
+    }
+    for (i = 1; i <= c.blue.max; i++) {
+      bh += '<button class="pick-num' + (p.b.indexOf(i) > -1 ? ' is-on' : '') +
+        '" data-pick="b" data-num="' + i + '">' + pad2(i) + '</button>';
+    }
+    var ready = p.r.length === c.red.count && p.b.length === c.blue.count;
+    $('#sheetBody').innerHTML =
+      '<div class="detail__head"><div><div class="detail__issue">添加守号 · ' + c.name + '</div>' +
+        '<div class="detail__date">点选 ' + c.red.count + ' 个' + c.redLabel + ' + ' +
+        c.blue.count + ' 个' + c.blueLabel + '</div></div>' +
+        '<button class="btn btn--ghost btn--sm" data-close>关闭</button></div>' +
+      '<div class="pick-label">' + c.redLabel + '<span>' + p.r.length + '/' + c.red.count + '</span></div>' +
+      '<div class="pick-grid">' + rh + '</div>' +
+      '<div class="pick-label">' + c.blueLabel + '<span>' + p.b.length + '/' + c.blue.count + '</span></div>' +
+      '<div class="pick-grid">' + bh + '</div>' +
+      '<button class="btn btn--primary btn--block" data-picker-ok' +
+        (ready ? '' : ' disabled') + '>保存这注号码</button>';
+  }
+
   /* ---------------- 交互 ---------------- */
   function switchGame(key) {
     if (key === state.game && store[key]) return;
     state.game = key;
     state.advice = null;
+    state.picker = null;
     state.pickHistory = [];
     state.year = 'all';
     state.q = '';
@@ -748,6 +869,7 @@
     if (view === 'advice' && !state.advice) computeAdvice();
     if (view === 'stats') renderStats();
     if (view === 'pick') renderPickHistory();
+    if (view === 'tickets') renderTickets();
   }
 
   function bindEvents() {
@@ -844,6 +966,44 @@
       state.seg = b.dataset.seg;
       $$('#statsSeg button').forEach(function (x) { x.classList.toggle('is-active', x === b); });
       renderStats();
+    });
+
+    $('#ticketAdd').addEventListener('click', openPicker);
+    $('#ticketList').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-del]');
+      if (!b) return;
+      var list = ticketsOf(state.game);
+      list.splice(+b.dataset.del, 1);
+      saveTickets(state.game, list);
+      renderTickets();
+      toast('已删除');
+    });
+    $('#sheetBody').addEventListener('click', function (e) {
+      var n = e.target.closest('[data-pick]');
+      if (n && state.picker) {
+        var c = cfg();
+        var kind = n.dataset.pick, num = +n.dataset.num;
+        var arr = state.picker[kind];
+        var maxCount = kind === 'r' ? c.red.count : c.blue.count;
+        var idx = arr.indexOf(num);
+        if (idx > -1) arr.splice(idx, 1);
+        else if (arr.length >= maxCount) { toast('最多选 ' + maxCount + ' 个'); return; }
+        else arr.push(num);
+        arr.sort(function (x, y) { return x - y; });
+        renderPicker();
+        return;
+      }
+      if (e.target.closest('[data-picker-ok]') && state.picker) {
+        var c2 = cfg();
+        if (state.picker.r.length !== c2.red.count || state.picker.b.length !== c2.blue.count) return;
+        var list = ticketsOf(state.game);
+        list.unshift({ r: state.picker.r.slice(), b: state.picker.b.slice(), ts: todayKey() });
+        saveTickets(state.game, list);
+        state.picker = null;
+        closeSheet();
+        renderTickets();
+        toast('已加入守号');
+      }
     });
 
     var tipClose = $('#installTipClose');

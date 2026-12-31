@@ -122,6 +122,22 @@
     </div>
   </section>
 
+  <section class="view" id="view-tickets" data-view="tickets" hidden>
+    <div class="card ticket-head">
+      <div>
+        <div class="hero-card__label">我的守号</div>
+        <div class="ticket-head__desc">保存你在跟的号码，每期开奖后自动核对中奖情况</div>
+      </div>
+      <button class="btn btn--primary btn--sm" id="ticketAdd">添加号码</button>
+    </div>
+    <div id="ticketList" class="stack"></div>
+    <div class="empty" id="ticketEmpty" hidden>还没有保存的号码，点右上角「添加号码」开始</div>
+    <div class="notice">
+      <b>关于守号核对</b>
+      <p>核对只依据本 App 内置的开奖数据，从你添加号码当天起逐期计算；奖级按官方规则判定，但<b>不含复式、胆拖与追加</b>，也<b>不作为兑奖凭据</b>，实际中奖以彩票中心和官方公告为准。</p>
+    </div>
+  </section>
+
   <section class="view" id="view-stats" data-view="stats" hidden>
     <div class="segmented" id="statsSeg">
       <button data-seg="red" class="is-active">红球</button>
@@ -156,6 +172,10 @@
   <button data-view="stats">
     <svg viewBox="0 0 24 24"><path d="M5 19V9M12 19V5M19 19v-6"></path></svg>
     <span>统计</span>
+  </button>
+  <button data-view="tickets">
+    <svg viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4z"></path></svg>
+    <span>守号</span>
   </button>
 </nav>
 
