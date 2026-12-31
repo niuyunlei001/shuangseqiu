@@ -68,6 +68,23 @@ function loadRaw(game) {
   return JSON.parse(fs.readFileSync(path.join(DATA, game + '.json'), 'utf8'));
 }
 
+/* 固定种子的伪随机数：让每一期的"预测"可重复，避免 CI 每次重算都改写账本 */
+function mulberry32(a) {
+  return function () {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seedFor(game, issueNo) {
+  let h = game === 'ssq' ? 17 : 29;
+  for (let i = 0; i < issueNo.length; i++) h = (h * 31 + issueNo.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
 function buildLog(game) {
   const draws = loadRaw(game).draws;   // 倒序：draws[0] 为最新一期
   const items = [];
@@ -78,11 +95,15 @@ function buildLog(game) {
     // 预测下一期时只能用「目标期之前」的数据，即从 k+1 开始（draws 为倒序）
     const past = draws.slice(k + 1);
     let adv;
+    const origRandom = Math.random;
+    Math.random = mulberry32(seedFor(game, target.i));
     try {
       adv = app.recommend(game, past);
     } catch (e) {
       console.error('[%s] 第 %s 期计算失败：%s', game, target.i, e.message);
       continue;
+    } finally {
+      Math.random = origRandom;
     }
     if (!adv || !adv.tickets || !adv.tickets.length) continue;
     const t = adv.tickets[0];
