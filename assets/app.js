@@ -22,9 +22,10 @@
     }
   };
 
+  var APP_VERSION = '13';   // 与 sw.js 的 CACHE 版本号保持一致
+
   var state = {
-    game: 'ssq',
-    view: 'records',
+    game: 'ssq',    view: 'records',
     year: 'all',
     q: '',
     page: 1,
@@ -229,7 +230,8 @@
 
     var updated = data().meta.generatedAt || d.d;
     $('#dataStamp').innerHTML =
-      '数据截至 <b>' + d.d + '</b> 第 ' + issue(d.i) + ' 期 · 更新于 <b>' + updated + '</b>';
+      '数据截至 <b>' + d.d + '</b> 第 ' + issue(d.i) + ' 期 · 更新于 <b>' + updated + '</b>' +
+      ' · <span class="stamp-ver">v' + APP_VERSION + '</span>';
     if (c.red.count !== 6) { /* 保持结构一致，无额外分支 */ }
   }
 
