@@ -25,6 +25,39 @@
     query: ''
   };
 
+  /* 外部源（Jellyfin）条目：会话缓存 + 持久缓存，保证收藏/记录刷新后仍能显示 */
+  const REMOTE = new Map();
+  const CACHE_KEY = 'mj.cache';
+  const PERSIST = store.get(CACHE_KEY, {});
+
+  function cacheItem(item) {
+    if (!item || String(item.id).indexOf('jellyfin:') !== 0) return item;
+    REMOTE.set(item.id, item);
+    PERSIST[item.id] = item;
+    const keys = Object.keys(PERSIST);
+    if (keys.length > 300) keys.slice(0, keys.length - 300).forEach(k => delete PERSIST[k]);
+    store.set(CACHE_KEY, PERSIST);
+    return item;
+  }
+
+  function cacheMany(items) {
+    const remote = (items || []).filter(it => it && String(it.id).indexOf('jellyfin:') === 0);
+    if (!remote.length) return;
+    remote.forEach(it => { REMOTE.set(it.id, it); PERSIST[it.id] = it; });
+    store.set(CACHE_KEY, PERSIST);
+  }
+
+  function findItem(id) {
+    return BY_ID.get(id) || REMOTE.get(id) || PERSIST[id] || null;
+  }
+
+  const isRemoteId = id => String(id || '').indexOf('jellyfin:') === 0;
+  const jfReady = () => !!(window.Sources && window.Sources.jellyfin && window.Sources.jellyfin.configured());
+
+  function jfConf() {
+    try { return JSON.parse(localStorage.getItem('mj.jf') || 'null') || {}; } catch (e) { return {}; }
+  }
+
   /* ================= 小工具 ================= */
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -53,9 +86,10 @@
     // 在 <a> 内部使用时要传 tag:'div'，避免链接嵌套导致标签被浏览器截断
     const tag = o.tag || 'a';
     const open = tag === 'a'
-      ? '<a class="poster ' + (o.cls || '') + '" href="#/detail/' + item.id + '" '
-      : '<div class="poster ' + (o.cls || '') + '" data-id="' + item.id + '" ';
+      ? '<a class="poster ' + (item.posterUrl ? 'has-img ' : '') + (o.cls || '') + '" href="#/detail/' + item.id + '" '
+      : '<div class="poster ' + (item.posterUrl ? 'has-img ' : '') + (o.cls || '') + '" data-id="' + item.id + '" ';
     return open + 'style="--h:' + h + ';--h2:' + h2 + '" aria-label="' + esc(item.title) + '">' +
+        (item.posterUrl ? '<img class="poster__img" src="' + esc(item.posterUrl) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
         '<span class="poster__kicker">' + typeOf(item) + '</span>' +
         (item.rating ? '<span class="poster__rate">' + ICON.star + item.rating.toFixed(1) + '</span>' : '') +
         '<span class="poster__art">' +
@@ -67,6 +101,18 @@
   }
 
   function providersFor(item) {
+    if (item.origin === 'jellyfin') {
+      const out = [];
+      if (item.video) {
+        out.push({ name: '幕间 · 站内播放', note: item.video.label || '我的媒体库', color: '#3ddc97', href: '#/play/' + item.id, internal: true });
+      }
+      const server = jfConf().server;
+      if (server) {
+        out.push({ name: 'Jellyfin 网页端', note: '在你的媒体库里打开', color: '#00a4ff', href: server, internal: false });
+      }
+      return out;
+    }
+
     const q = encodeURIComponent(item.title);
     const list = [];
     if (item.video) {
@@ -159,11 +205,13 @@
         html = viewFav(); tab = 'fav'; break;
       case 'me':
         html = viewMe(); tab = 'me'; break;
+      case 'settings':
+        html = viewSettings(); tab = ''; hideTab = true; break;
       default:
         html = viewHome(); tab = 'home';
     }
 
-    const item = route.name === 'detail' ? BY_ID.get(route.id) : null;
+    const item = route.name === 'detail' ? findItem(route.id) : null;
     if (item) title = item.title + ' · 幕间';
 
     document.title = title;
@@ -182,9 +230,18 @@
   }
 
   function afterRender(route) {
-    if (route.name === 'home') initHeroDots();
+    if (route.name === 'home') {
+      initHeroDots();
+      if (jfReady()) loadHomeRemote();
+    }
     if (route.name === 'search') initSearchInput();
-    if (route.name === 'play') initPlayer(route.id);
+    if (route.name === 'play') {
+      if (!findItem(route.id) && isRemoteId(route.id)) hydratePlay(route.id);
+      else initPlayer(route.id);
+    }
+    if (route.name === 'detail' && document.getElementById('detailHost')) {
+      hydrateDetail(route.id);
+    }
   }
 
   /* ================= 首页 ================= */
@@ -194,7 +251,7 @@
       .sort((a, b) => (b.year - a.year) || (b.rating - a.rating))
       .slice(0, 10);
     const rank = CATALOG.slice().sort((a, b) => b.rating - a.rating).slice(0, 8);
-    const watching = S.his.map(h => BY_ID.get(h.id)).filter(Boolean).slice(0, 6);
+    const watching = S.his.map(h => findItem(h.id)).filter(Boolean).slice(0, 6);
 
     const heroHTML = featured.map((item, idx) => {
       const h = item.hue == null ? 210 : item.hue;
@@ -227,6 +284,8 @@
       '<section class="hero no-sb">' + heroHTML + '</section>' +
       '<div class="dots" id="heroDots">' + featured.map((_, i) => '<i class="' + (i === 0 ? 'on' : '') + '"></i>').join('') + '</div>' +
 
+      (jfReady() ? '<section class="section" id="homeRemote"></section>' : '') +
+
       (watching.length ? '<section class="section">' +
         '<div class="section__head"><h2>继续观看</h2><a class="section__more" href="#/me">记录</a></div>' +
         '<div class="row no-sb">' + watching.map(item => {
@@ -238,7 +297,7 @@
               '<span class="poster__art"><span class="poster__title">' + esc(item.title) + '</span></span>' +
             '</div>' +
             '<div class="rowitem__cap">' + esc(item.title) + '</div>' +
-            '<div class="rowitem__sub">' + (rec.ep ? '看到 第 ' + rec.ep + ' 集' : '上次查看') + '</div>' +
+            '<div class="rowitem__sub">' + (rec.ep ? '看到 ' + rec.ep : '上次查看') + '</div>' +
           '</a>';
         }).join('') + '</div></section>' : '') +
 
@@ -326,6 +385,29 @@
     if (count) count.textContent = filteredCatalog().length + ' 部';
   }
 
+  /** 首页「我的媒体库」：最近添加的片子 */
+  async function loadHomeRemote() {
+    const host = document.getElementById('homeRemote');
+    if (!host) return;
+    try {
+      const list = await window.Sources.jellyfin.recent(12);
+      if (!host.isConnected) return;
+      if (!list.length) { host.innerHTML = ''; return; }
+      cacheMany(list);
+      host.innerHTML =
+        '<div class="section__head"><h2>我的媒体库<em>最近添加</em></h2><a class="section__more" href="#/search">搜索</a></div>' +
+        '<div class="row no-sb">' + list.map(item =>
+          '<div class="rowitem">' + posterHTML(item) +
+            '<div class="rowitem__cap">' + esc(item.title) + '</div>' +
+            '<div class="rowitem__sub">' + (item.year || '') + ' · ' + typeOf(item) + '</div>' +
+          '</div>').join('') + '</div>';
+    } catch (e) {
+      if (!host.isConnected) return;
+      host.innerHTML = '<div class="section__head"><h2>我的媒体库<em>连接失败</em></h2><a class="section__more" href="#/settings">设置</a></div>' +
+        '<div class="notice" style="margin:0 16px">' + esc(e && e.message || e) + '</div>';
+    }
+  }
+
   /* ================= 搜索页 ================= */
   function viewSearch() {
     return '' +
@@ -400,15 +482,24 @@
       const local = BY_ID.get(it.id);
       return local ? Object.assign({}, local, { sourceName: it.sourceName, sourceColor: it.sourceColor }) : it;
     });
+    cacheMany(items);
+
+    const errHint = (res.errors && res.errors.length)
+      ? '<div class="searchhint" style="color:#ff9b8a"><span>' +
+          res.errors.map(x => esc(x.source) + '：' + esc(x.message)).join('、') +
+        '</span><span><a href="#/settings" style="color:var(--accent)">检查设置</a></span></div>'
+      : '';
 
     if (!items.length) {
-      stage.innerHTML = '<div class="empty">' + ICON.empty + '<br>没有找到「' + esc(q) + '」<br>换个片名或去下面的平台试试</div>' + morePlatformsHTML(q);
+      stage.innerHTML = errHint +
+        '<div class="empty">' + ICON.empty + '<br>没有找到「' + esc(q) + '」<br>换个片名或去下面的平台试试</div>' + morePlatformsHTML(q);
       return;
     }
 
     stage.innerHTML =
       '<div class="searchhint"><span>找到 <b>' + items.length + '</b> 个结果</span><span>来自 ' +
         Array.from(new Set(items.map(i => i.sourceName))).join(' / ') + '</span></div>' +
+      errHint +
       '<div>' + items.map(resultHTML).join('') + '</div>' +
       morePlatformsHTML(q);
   }
@@ -451,22 +542,83 @@
 
   /* ================= 详情页 ================= */
   function viewDetail(id) {
-    const item = BY_ID.get(id);
-    if (!item) {
-      return '<div class="empty" style="padding-top:120px">' + ICON.empty + '<br>没有这个条目<br><a href="#/" style="color:var(--accent)">回首页</a></div>';
+    const item = findItem(id);
+    if (item) {
+      // 剧集条目可能只有封面信息（来自搜索结果），先把壳渲染出来，随后补取选集
+      if (isRemoteId(id) && item.type === 'tv' && !item.episodeList) {
+        return '<div id="detailHost">' + detailHTML(item) + '</div>';
+      }
+      return detailHTML(item);
     }
+    if (isRemoteId(id)) return '<div id="detailHost">' + detailSkeleton() + '</div>';
+    return '<div class="empty" style="padding-top:120px">' + ICON.empty + '<br>没有这个条目<br><a href="#/" style="color:var(--accent)">回首页</a></div>';
+  }
+
+  function detailSkeleton() {
+    return '' +
+      '<div style="--h:168;--h2:204">' +
+        '<div class="detail__hero">' +
+          '<div class="detail__nav"><button class="iconbtn" data-act="back" aria-label="返回">' + ICON.back + '</button></div>' +
+        '</div>' +
+        '<div class="detail__head">' +
+          '<div class="detail__poster skeleton"></div>' +
+          '<div class="detail__info">' +
+            '<div class="skeleton" style="height:22px;width:70%"></div>' +
+            '<div class="skeleton" style="height:12px;width:45%;margin-top:10px"></div>' +
+            '<div class="skeleton" style="height:12px;width:60%;margin-top:10px"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="detail__body">' +
+          '<div class="skeleton" style="height:44px;border-radius:22px"></div>' +
+          '<div class="skeleton" style="height:72px;margin-top:18px"></div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /** 远端条目的详情要等接口返回，回来后直接替换占位内容 */
+  async function hydrateDetail(id) {
+    const host = document.getElementById('detailHost');
+    if (!host) return;
+    try {
+      const item = cacheItem(await window.Sources.jellyfin.detail(id));
+      if (!host.isConnected) return;
+      host.innerHTML = detailHTML(item);
+      document.title = item.title + ' · 幕间';
+    } catch (e) {
+      if (!host.isConnected) return;
+      host.innerHTML = '<div class="empty" style="padding-top:100px">' + ICON.empty +
+        '<br>没能从媒体库读到这部片<br><span style="font-size:12px">' + esc(e && e.message || e) + '</span>' +
+        '<br><a href="#/settings" style="color:var(--accent)">检查连接设置</a></div>';
+    }
+  }
+
+  function detailHTML(item) {
     const h = item.hue == null ? 210 : item.hue;
     const h2 = (h + 36) % 360;
     const fav = isFav(item.id);
-    const related = CATALOG.filter(x => x.id !== item.id && x.type === item.type).slice(0, 8);
+    const isJf = item.origin === 'jellyfin';
+    const related = isJf ? [] : CATALOG.filter(x => x.id !== item.id && x.type === item.type).slice(0, 8);
     const providers = providersFor(item);
 
-    const epHTML = (item.episodes && item.episodes > 1)
-      ? '<div class="block"><div class="block__title">选集<span>共 ' + item.episodes + ' 集</span></div>' +
-        '<div class="eplist">' + Array.from({ length: Math.min(item.episodes, 64) }, (_, i) =>
-          '<button class="ep" data-act="play-ep" data-id="' + item.id + '" data-ep="' + (i + 1) + '">' + (i + 1) + '</button>'
+    const eps = item.episodeList || [];
+    const epHTML = eps.length
+      ? '<div class="block" id="epsBlock"><div class="block__title">选集<span>共 ' + eps.length + ' 集</span></div>' +
+        '<div class="eplist">' + eps.map(e =>
+          '<a class="ep" href="#/play/' + e.id + '">' + esc(e.epLabel || e.epName || '') + '</a>'
         ).join('') + '</div></div>'
-      : '';
+      : (item.episodes && item.episodes > 1
+        ? '<div class="block" id="epsBlock"><div class="block__title">选集<span>共 ' + item.episodes + ' 集</span></div>' +
+          '<div class="eplist">' + Array.from({ length: Math.min(item.episodes, 64) }, (_, i) =>
+            '<button class="ep" data-act="play-ep" data-id="' + item.id + '" data-ep="' + (i + 1) + '">' + (i + 1) + '</button>'
+          ).join('') + '</div></div>'
+        : '');
+
+    const primaryAct = item.video ? 'play' : (isJf ? 'to-eps' : 'play');
+    const primaryText = item.video ? '立即播放' : (isJf ? (eps.length ? '选集播放' : '暂无片源') : '在哪里看');
+    const noticeText = isJf
+      ? '片源来自你自己的 Jellyfin 媒体库，直连播放，不经过任何第三方。'
+      : '幕间本身不存储、不转码任何影视文件。' +
+        (item.video ? '标注「可播放」的条目为 CC 授权开源影片，片源直接来自公共 CDN。' : '标注平台仅提供搜索入口，能否免费观看以平台实际片库为准。');
 
     return '' +
       '<div style="--h:' + h + ';--h2:' + h2 + '">' +
@@ -482,7 +634,7 @@
           '<div class="detail__info">' +
             '<h1 class="detail__title">' + esc(item.title) + '</h1>' +
             (item.en ? '<div class="detail__en">' + esc(item.en) + '</div>' : '') +
-            '<div class="detail__score"><b>' + item.rating.toFixed(1) + '</b><span>分</span></div>' +
+            '<div class="detail__score"><b>' + (item.rating ? item.rating.toFixed(1) : '—') + '</b><span>' + (item.rating ? '分' : '暂无评分') + '</span></div>' +
             '<div class="detail__metaline">' + [
               item.year, typeOf(item), item.runtime, item.region
             ].filter(Boolean).map(esc).join(' · ') + '</div>' +
@@ -492,10 +644,10 @@
           '<div class="tagrow">' +
             (item.genres || []).map(g => '<span class="tag">' + esc(g) + '</span>').join('') +
             (item.cc ? '<span class="tag" style="color:#6ff0b6;border-color:rgba(61,220,151,.3)">免费可播</span>' : '') +
+            (isJf ? '<span class="tag" style="color:#6ff0b6;border-color:rgba(61,220,151,.3)">我的媒体库</span>' : '') +
           '</div>' +
           '<div class="actions">' +
-            '<button class="btn btn--primary" data-act="play" data-id="' + item.id + '">' + ICON.play +
-              (item.video ? '立即播放' : '在哪里看') + '</button>' +
+            '<button class="btn btn--primary" data-act="' + primaryAct + '" data-id="' + item.id + '">' + ICON.play + primaryText + '</button>' +
             '<button class="iconbtn ' + (fav ? 'is-on' : '') + '" data-act="fav" data-id="' + item.id + '" aria-label="收藏">' + ICON.heart + '</button>' +
           '</div>' +
 
@@ -510,8 +662,8 @@
 
           epHTML +
 
-          '<div class="block">' +
-            '<div class="block__title">观看渠道<span>跳转正版平台</span></div>' +
+          (providers.length && !(isJf && item.type === 'tv') ? '<div class="block">' +
+            '<div class="block__title">' + (isJf ? '播放源' : '观看渠道') + '<span>' + (isJf ? '来自你的媒体库' : '跳转正版平台') + '</span></div>' +
             '<div class="providers">' + providers.map(p =>
               '<a class="provider" href="' + p.href + '"' + (p.internal ? '' : ' target="_blank" rel="noopener"') + '>' +
                 '<span class="provider__dot" style="--pc:' + p.color + '"></span>' +
@@ -519,10 +671,10 @@
                 '<span class="provider__go">' + (p.internal ? '播放' : '前往') + ICON.arrow + '</span>' +
               '</a>'
             ).join('') + '</div>' +
-            '<div class="notice">幕间本身不存储、不转码任何影视文件。' +
-              (item.video ? '标注「可播放」的条目为 CC 授权开源影片，片源直接来自公共 CDN。' : '标注平台仅提供搜索入口，能否免费观看以平台实际片库为准。') +
-            '</div>' +
-          '</div>' +
+            '<div class="notice">' + noticeText + '</div>' +
+          '</div>' : '') +
+
+          (isJf && item.type === 'tv' ? '<div class="notice" style="margin-top:-8px">' + noticeText + '</div>' : '') +
 
           (related.length ? '<div class="block"><div class="block__title">相关推荐</div>' +
             '<div class="row no-sb" style="padding-left:0;padding-right:0">' + related.map(x =>
@@ -536,47 +688,81 @@
 
   /* ================= 播放页 ================= */
   function viewPlay(id) {
-    const item = BY_ID.get(id);
-    if (!item) return '<div class="empty" style="padding-top:120px">没有这个条目</div>';
+    const item = findItem(id);
+    if (!item) {
+      if (isRemoteId(id)) {
+        return '' +
+          '<div class="player">' +
+            '<div class="player__stage">' +
+              '<div class="player__nav">' +
+                '<button class="iconbtn" data-act="back" aria-label="返回">' + ICON.back + '</button>' +
+                '<h3>正在连接媒体库…</h3>' +
+              '</div>' +
+              '<div class="noplay" id="playHint">正在读取片源…</div>' +
+            '</div>' +
+          '</div>';
+      }
+      return '<div class="empty" style="padding-top:120px">没有这个条目</div>';
+    }
 
     const hasVideo = item.video && item.video.url;
+    const fullTitle = item.epLabel ? item.title + ' · ' + item.epLabel : item.title;
     const stage = hasVideo
-      ? '<video id="vPlayer" src="' + item.video.url + '" controls playsinline preload="metadata" poster=""></video>'
-      : '<div class="noplay">' + '这部片子在站内没有片源<br>下面可以跳转到正版平台</div>';
+      ? '<video id="vPlayer" src="' + esc(item.video.url) + '" controls playsinline preload="metadata"></video>'
+      : '<div class="noplay">这部片子在站内没有片源<br>下面可以跳转到正版平台</div>';
 
     const providers = providersFor(item).filter(p => !p.internal);
+    const tip = !hasVideo ? '' : (item.origin === 'jellyfin'
+      ? '来自你的媒体库 · 直连播放。如果画面卡住或只有声音，说明这个文件的编码浏览器不认，可在 Jellyfin 里对该片开启转码。'
+      : esc(item.video.label || '站内片源') + ' · CC 授权开源影片，可自由观看与传播。播放器支持全屏。');
 
     return '' +
       '<div class="player">' +
         '<div class="player__stage">' +
           '<div class="player__nav" id="playerNav">' +
             '<button class="iconbtn" data-act="back" aria-label="返回">' + ICON.back + '</button>' +
-            '<h3>' + esc(item.title) + '</h3>' +
+            '<h3>' + esc(fullTitle) + '</h3>' +
           '</div>' +
           stage +
         '</div>' +
         '<div class="player__body">' +
-          '<div class="player__title">' + esc(item.title) + '</div>' +
+          '<div class="player__title">' + esc(fullTitle) + '</div>' +
           '<div class="player__meta">' + [item.year, typeOf(item), item.region, item.runtime].filter(Boolean).map(esc).join(' · ') + '</div>' +
-          (hasVideo ? '<div class="player__tip">' + esc(item.video.label || '站内片源') +
-            ' · CC 授权开源影片，可自由观看与传播。播放器支持全屏，双击画面即可切换。</div>' : '') +
-          '<div class="block"><div class="block__title">换一个平台看</div>' +
+          (tip ? '<div class="player__tip">' + tip + '</div>' : '') +
+          (providers.length ? '<div class="block"><div class="block__title">' + (item.origin === 'jellyfin' ? '在别处打开' : '换一个平台看') + '</div>' +
             '<div class="providers">' + providers.map(p =>
               '<a class="provider" href="' + p.href + '" target="_blank" rel="noopener">' +
                 '<span class="provider__dot" style="--pc:' + p.color + '"></span>' +
                 '<span><span class="provider__name">' + p.name + '</span><span class="provider__note">' + p.note + '</span></span>' +
                 '<span class="provider__go">前往' + ICON.arrow + '</span>' +
-              '</a>').join('') + '</div></div>' +
-          '<div class="block"><div class="block__title">简介</div><p class="summary">' + esc(item.summary) + '</p></div>' +
+              '</a>').join('') + '</div></div>' : '') +
+          (item.summary ? '<div class="block"><div class="block__title">简介</div><p class="summary">' + esc(item.summary) + '</p></div>' : '') +
         '</div>' +
       '</div>';
   }
 
+  /** 直接打开远端播放链接时，先取回条目再重新渲染 */
+  async function hydratePlay(id) {
+    try {
+      cacheItem(await window.Sources.jellyfin.detail(id));
+      const cur = parseHash();
+      if (cur.name === 'play' && cur.id === id) render();
+    } catch (e) {
+      const hint = document.getElementById('playHint');
+      if (hint) hint.innerHTML = '读取失败：' + esc(e && e.message || e) + '<br><a href="#/settings" style="color:var(--accent)">检查连接设置</a>';
+    }
+  }
+
   function initPlayer(id) {
-    const item = BY_ID.get(id);
-    if (item) pushHistory(item, null);
+    const item = findItem(id);
+    if (item) pushHistory(item, item.epLabel || null);
     const nav = document.getElementById('playerNav');
     const video = document.getElementById('vPlayer');
+    if (video) {
+      video.addEventListener('error', () => {
+        toast('片源读取失败：可能是编码不被浏览器支持，或媒体库地址无法直连');
+      });
+    }
     if (nav && video) {
       let timer;
       const show = () => {
@@ -593,7 +779,7 @@
 
   /* ================= 收藏 ================= */
   function viewFav() {
-    const items = S.favs.map(id => BY_ID.get(id)).filter(Boolean);
+    const items = S.favs.map(id => findItem(id)).filter(Boolean);
     return '' +
       '<header class="topbar" style="padding-bottom:6px">' +
         '<div class="brand"><span class="brand__name">收藏</span><i class="brand__dot"></i></div>' +
@@ -608,10 +794,41 @@
         : '<div class="empty" style="padding-top:90px">' + ICON.empty + '<br>还没有收藏<br>在详情页点右上角的心形就能存下来</div>');
   }
 
+  /* ================= 连接设置 ================= */
+  function viewSettings() {
+    const c = jfConf();
+    const server = c.server || '';
+    const key = c.key || '';
+    return '' +
+      '<header class="topbar">' +
+        '<button class="iconbtn" data-act="back" aria-label="返回">' + ICON.back + '</button>' +
+        '<h2 style="font-size:16px;font-weight:700">连接媒体库</h2>' +
+      '</header>' +
+      '<div class="form">' +
+        '<p class="form__lead">接入你自己的 Jellyfin / Emby，站内就能搜索、选集、播放你库里的片子，片源始终在你自己的服务器上。</p>' +
+        '<label class="field"><span>服务器地址</span>' +
+          '<input id="jfServer" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" ' +
+            'placeholder="http://192.168.1.10:8096" value="' + esc(server) + '"></label>' +
+        '<label class="field"><span>API 密钥</span>' +
+          '<input id="jfKey" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" ' +
+            'placeholder="在 Jellyfin 控制台 → API 密钥 里创建" value="' + esc(key) + '"></label>' +
+        '<div class="form__row">' +
+          '<button class="btn btn--ghost" data-act="jf-test">测试连接</button>' +
+          '<button class="btn btn--primary" data-act="jf-save">保存并启用</button>' +
+        '</div>' +
+        (server ? '<button class="btn btn--ghost btn--block" style="margin-top:10px" data-act="jf-clear">断开连接</button>' : '') +
+        '<div class="notice">' +
+          '<b style="color:var(--dim)">怎么拿 API 密钥：</b>Jellyfin 网页端 → 右上角头像 → 控制台 → API 密钥 → 新建，名称随便填，复制生成的那串字符。' +
+          '<br><br>' +
+          '<b style="color:var(--dim)">连不上多半是这两件事：</b>手机和服务器不在同一网络；或者网站是 https 而媒体库是 http，浏览器会按混合内容拦截，建议给媒体库也上 https 或做内网穿透。' +
+        '</div>' +
+      '</div>';
+  }
+
   /* ================= 我的 ================= */
   function viewMe() {
     const srcs = window.Sources.list();
-    const his = S.his.map(h => ({ h, item: BY_ID.get(h.id) })).filter(x => x.item);
+    const his = S.his.map(h => ({ h, item: findItem(h.id) })).filter(x => x.item);
 
     return '' +
       '<div class="profile">' +
@@ -619,14 +836,22 @@
         '<p class="profile__sub">收藏 ' + S.favs.length + ' 部 · 观看记录 ' + his.length + ' 条 · 已接入 ' + srcs.length + ' 个数据源</p>' +
 
         '<div class="block"><div class="block__title">数据源</div>' +
-          '<div class="list">' + srcs.map(s =>
-            '<div class="srcrow">' +
-              '<span class="srcrow__dot" style="background:' + (s.color || '#ff5a3d') + ';box-shadow:0 0 10px ' + (s.color || '#ff5a3d') + '"></span>' +
+          '<div class="list">' + srcs.map(s => {
+            const on = s.id === 'jellyfin' ? (window.Sources.jellyfin.configured()) : true;
+            return '<div class="srcrow"' + (s.id === 'jellyfin' ? ' data-act="open-settings"' : '') + '>' +
+              '<span class="srcrow__dot" style="background:' + (on ? (s.color || '#ff5a3d') : '#4a5162') + ';' +
+                (on ? 'box-shadow:0 0 10px ' + (s.color || '#ff5a3d') : '') + '"></span>' +
               '<span><span class="srcrow__name">' + esc(s.name) + '</span><span class="srcrow__note">' + esc(s.note || '') + '</span></span>' +
-              '<span class="val">已启用</span>' +
-            '</div>').join('') +
+              '<span class="val"' + (on ? '' : ' style="color:var(--dim-2)"') + '>' + (on ? '已启用' : '未连接') + '</span>' +
+            '</div>';
+          }).join('') +
           '</div>' +
-          '<div class="notice">新增数据源：在 assets/sources.js 里 Sources.register({...}) 实现 search()，页面会自动聚合它的结果并标注来源，无需改动其它代码。</div>' +
+          '<div class="notice">' +
+            (window.Sources.jellyfin.configured()
+              ? '我的媒体库已连接，搜索结果会和内置片库一起出现，并标注来源。'
+              : '点上面的「我的媒体库」接入你的 Jellyfin / Emby，库里的片子就能在站内直接播放。') +
+            '　新增其它数据源：在 assets/sources.js 里 Sources.register({...}) 实现 search()，页面会自动聚合结果。' +
+          '</div>' +
         '</div>' +
 
         '<div class="block"><div class="block__title">观看记录<span>' + his.length + ' 条</span></div>' +
@@ -635,7 +860,7 @@
                 '<div class="hisrow">' +
                   '<div class="hisrow__poster">' + posterHTML(x.item) + '</div>' +
                   '<div><div class="hisrow__t">' + esc(x.item.title) + '</div>' +
-                  '<div class="hisrow__s">' + (x.h.ep ? '第 ' + x.h.ep + ' 集 · ' : '') + timeAgo(x.h.t) + '</div></div>' +
+                  '<div class="hisrow__s">' + (x.h.ep ? x.h.ep + ' · ' : '') + timeAgo(x.h.t) + '</div></div>' +
                   '<button class="hisrow__del" data-act="del-his" data-id="' + x.item.id + '" aria-label="删除">' + ICON.trash + '</button>' +
                 '</div>').join('') +
               '<div style="padding:12px 0"><button class="btn btn--ghost btn--block" data-act="clear-his">清空观看记录</button></div>'
@@ -644,16 +869,18 @@
 
         '<div class="block"><div class="block__title">其它</div>' +
           '<div class="list">' +
+            '<div class="list__row" data-act="open-settings">' + ICON.film + '连接我的媒体库<span class="val">' + (window.Sources.jellyfin.configured() ? '已连接' : '未连接') + '</span></div>' +
             '<div class="list__row" data-act="clear-fav">' + ICON.trash + '清空收藏<span class="val">' + S.favs.length + '</span></div>' +
             '<div class="list__row" data-act="clear-log">' + ICON.trash + '清空搜索历史<span class="val">' + S.logs.length + '</span></div>' +
-            '<div class="list__row" data-act="about">' + ICON.film + '关于幕间<span class="val">v1.0</span></div>' +
+            '<div class="list__row" data-act="about">' + ICON.film + '关于幕间<span class="val">v1.1</span></div>' +
           '</div>' +
         '</div>' +
 
         '<div class="about">' +
           '<b>声明</b><br>' +
-          '幕间是一个影视搜索与收藏的界面演示，本身不存储、不提供任何影视文件，也不做片源转码。' +
-          '站内可直接播放的条目为 CC 授权开源影片；其余条目只提供正版平台的搜索入口，能否免费观看以平台实际片库为准。' +
+          '幕间本身不存储、不提供任何影视文件，也不做片源转码。' +
+          '站内可直接播放的内容只有两类：CC 授权开源影片，以及你自己 Jellyfin / Emby 媒体库里的文件。' +
+          '其余条目仅提供正版平台的搜索入口，能否免费观看以平台实际片库为准。' +
         '</div>' +
       '</div>' +
       '<div style="height:20px"></div>';
@@ -700,7 +927,7 @@
   }
 
   /* ================= 事件 ================= */
-  document.addEventListener('click', e => {
+  document.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const act = el.dataset.act;
@@ -712,9 +939,60 @@
         if (history.length > 1) history.back(); else location.hash = '#/';
         break;
 
+      case 'open-settings':
+        e.preventDefault();
+        location.hash = '#/settings';
+        break;
+
+      case 'to-eps': {
+        e.preventDefault();
+        const block = document.getElementById('epsBlock');
+        if (block) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else toast('这部片在你库里还没有可播放的集数');
+        break;
+      }
+
+      case 'jf-test': {
+        e.preventDefault();
+        const s = (document.getElementById('jfServer') || {}).value || '';
+        const k = (document.getElementById('jfKey') || {}).value || '';
+        const label = el.textContent;
+        el.disabled = true;
+        el.textContent = '连接中…';
+        try {
+          const info = await window.Sources.jellyfin.test(s, k);
+          toast('连接成功：' + info.name + (info.version ? ' ' + info.version : ''));
+        } catch (err) {
+          toast('连接失败：' + (err && err.message || err));
+        } finally {
+          el.disabled = false;
+          el.textContent = label;
+        }
+        break;
+      }
+
+      case 'jf-save': {
+        e.preventDefault();
+        const s = (document.getElementById('jfServer') || {}).value || '';
+        const k = (document.getElementById('jfKey') || {}).value || '';
+        if (!String(s).trim()) { toast('请先填服务器地址'); break; }
+        window.Sources.jellyfin.save(s, k);
+        toast('已保存，试着搜一下你库里的片');
+        location.hash = '#/';
+        break;
+      }
+
+      case 'jf-clear': {
+        e.preventDefault();
+        window.Sources.jellyfin.clear();
+        toast('已断开媒体库');
+        render();
+        break;
+      }
+
       case 'play': {
         e.preventDefault();
-        const item = BY_ID.get(id);
+        const item = findItem(id);
         if (!item) break;
         if (item.video && item.video.url) { location.hash = '#/play/' + item.id; }
         else { openProvidersSheet(item); }
@@ -723,7 +1001,7 @@
 
       case 'play-ep': {
         e.preventDefault();
-        const item = BY_ID.get(id);
+        const item = findItem(id);
         if (!item) break;
         if (item.video && item.video.url) { pushHistory(item, Number(el.dataset.ep)); location.hash = '#/play/' + item.id; }
         else { openProvidersSheet(item); }
@@ -739,7 +1017,7 @@
 
       case 'share': {
         e.preventDefault();
-        const item = BY_ID.get(id);
+        const item = findItem(id);
         if (!item) break;
         const url = location.origin + location.pathname + '#/detail/' + item.id;
         if (navigator.share) navigator.share({ title: item.title, text: '在幕间看看《' + item.title + '》', url }).catch(() => {});
@@ -816,6 +1094,6 @@
   render();
 
   // 预热：把收藏/记录里失效的 id 清掉
-  S.favs = S.favs.filter(id => BY_ID.has(id));
+  S.favs = S.favs.filter(id => findItem(id));
   store.set(K.fav, S.favs);
 })();
