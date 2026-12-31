@@ -4,55 +4,61 @@
 
 用法：
     python3 tools/update_data.py          # 增量更新（推荐，日常用这个）
-    python3 tools/update_data.py --pages 5 --verbose
+    python3 tools/update_data.py --verbose
 
-数据来源：中国福利彩票官方网站开奖公告接口。
-注意：官网接口只提供 2013 年以后的记录，所以本脚本只做「增量合并」，
-      不会删除或覆盖 data/ssq.json 里更早（2003 年起）的历史数据。
+数据源：500.com 双色球历史数据页
+（福彩官网 cwl.gov.cn 的接口会对境外/机房 IP 返回 403，GitHub Actions 上不可用，
+  因此改用 500.com，本地和 CI 都能访问。）
+
+说明：只做「增量合并」——从本地最新一期开始向后拉取，合并进 data/ssq.json，
+      不会删除或覆盖已有的历史数据。
 """
 
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
 import urllib.parse
 
-BASE = "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice"
+BASE = "https://datachart.500.com/ssq/history/newinc/history.php"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-    "Referer": "https://www.cwl.gov.cn/ygkj/wqkjgg/",
-    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://datachart.500.com/ssq/history/history.shtml",
+    "Accept": "text/html,application/xhtml+xml",
 }
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_FILE = os.path.join(ROOT, "data", "ssq.json")
 
+ROW_RE = re.compile(r'<tr class="t_tr1">(.*?)</tr>', re.S)
+TD_RE = re.compile(r'<td[^>]*>(.*?)</td>', re.S)
+TAG_RE = re.compile(r'<[^>]+>')
+COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 
-def fetch_page(page_no, page_size=30, retries=3):
-    url = BASE + "?" + urllib.parse.urlencode({
-        "name": "ssq",
-        "issueCount": "",
-        "pageNo": page_no,
-        "pageSize": page_size,
-        "systemType": "PC",
-    })
+
+def fetch_html(start_issue, end_issue="99999", retries=3):
+    url = BASE + "?" + urllib.parse.urlencode({"start": start_issue, "end": end_issue})
     last_err = None
     for attempt in range(retries):
         try:
             req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            if payload.get("state") != 0:
-                raise RuntimeError("接口返回异常: %s" % payload.get("message"))
-            return payload
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read()
+            for enc in ("utf-8", "gb18030"):
+                try:
+                    return raw.decode(enc)
+                except UnicodeDecodeError:
+                    continue
+            return raw.decode("utf-8", "ignore")
         except Exception as exc:  # noqa: BLE001
             last_err = exc
             if attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
-    raise RuntimeError("拉取第 %d 页失败: %s" % (page_no, last_err))
+                time.sleep(2 * (attempt + 1))
+    raise RuntimeError("拉取 %s 起的数据失败：%s" % (start_issue, last_err))
 
 
 def to_int(value):
@@ -62,41 +68,41 @@ def to_int(value):
         return 0
 
 
-def normalize(item):
-    """把官网接口的一条记录转成本地紧凑格式。"""
-    code = str(item.get("code", "")).strip()
-    if len(code) != 7 or not code.isdigit():
-        return None
-    reds = sorted(int(x) for x in str(item.get("red", "")).split(",") if x.strip().isdigit())
-    blue = to_int(item.get("blue"))
-    if len(reds) != 6 or not (1 <= blue <= 16):
-        return None
+def cell_text(cell):
+    return TAG_RE.sub("", cell).replace("\u00a0", " ").strip()
 
-    first = [0, 0]
-    second = [0, 0]
-    for grade in item.get("prizegrades") or []:
-        gtype = to_int(grade.get("type"))
-        if gtype == 1:
-            first = [to_int(grade.get("typenum")), to_int(grade.get("typemoney"))]
-        elif gtype == 2:
-            second = [to_int(grade.get("typenum")), to_int(grade.get("typemoney"))]
 
-    return {
-        "i": code[-5:],                       # 本地统一用 5 位期号（26xxx / 03xxx）
-        "d": str(item.get("date", ""))[:10],
-        "r": reds,
-        "b": blue,
-        "p": to_int(item.get("poolmoney")),
-        "f": first,
-        "t": second,
-        "s": to_int(item.get("sales")),
-    }
+def parse_rows(html):
+    """解析 500.com 历史数据表格，返回本地紧凑格式的记录列表。"""
+    records = []
+    for row in ROW_RE.findall(html):
+        row = COMMENT_RE.sub("", row)  # 去掉被注释掉的占位单元格
+        cells = [cell_text(c) for c in TD_RE.findall(row)]
+        if len(cells) < 16:
+            continue
+        code = cells[0]
+        if not re.fullmatch(r"\d{5}", code):
+            continue
+        reds = sorted(to_int(cells[i]) for i in range(1, 7))
+        blue = to_int(cells[7])
+        if len(set(reds)) != 6 or not all(1 <= n <= 33 for n in reds) or not (1 <= blue <= 16):
+            continue
+        records.append({
+            "i": code,
+            "d": cells[15],
+            "r": reds,
+            "b": blue,
+            "p": to_int(cells[9]),
+            "f": [to_int(cells[10]), to_int(cells[11])],
+            "t": [to_int(cells[12]), to_int(cells[13])],
+            "s": to_int(cells[14]),
+        })
+    return records
 
 
 def main():
     parser = argparse.ArgumentParser(description="增量更新双色球开奖数据")
-    parser.add_argument("--pages", type=int, default=3, help="最多向官网追溯多少页（每页 30 期），默认 3")
-    parser.add_argument("--verbose", action="store_true", help="打印每一页的抓取情况")
+    parser.add_argument("--verbose", action="store_true", help="打印抓取细节")
     args = parser.parse_args()
 
     if not os.path.exists(DATA_FILE):
@@ -107,33 +113,18 @@ def main():
 
     draws = store["draws"]
     known = set(d["i"] for d in draws)
-    latest_issue = draws[0]["i"]
+    latest = draws[0]
 
-    fetched = {}
-    reached_known = False
-    for page_no in range(1, args.pages + 1):
-        payload = fetch_page(page_no)
-        rows = payload.get("result") or []
-        if args.verbose:
-            print("  第 %d 页：%d 条，total=%s" % (page_no, len(rows), payload.get("total")))
-        if not rows:
-            break
-        for item in rows:
-            rec = normalize(item)
-            if not rec:
-                continue
-            if rec["i"] in known:
-                reached_known = True
-                continue
-            fetched[rec["i"]] = rec
-        # 已经碰到本地已有的期号，说明增量部分抓完了
-        if reached_known:
-            break
-        time.sleep(0.6)  # 轻微限速，避免给官网接口压力
+    html = fetch_html(latest["i"])
+    fetched = parse_rows(html)
+    if args.verbose:
+        print("  从第 %s 期起共解析到 %d 条记录" % (latest["i"], len(fetched)))
 
-    new_draws = [fetched[k] for k in sorted(fetched.keys(), reverse=True)]
+    new_draws = [r for r in fetched if r["i"] not in known]
+    new_draws.sort(key=lambda d: d["i"], reverse=True)
+
     if not new_draws:
-        print("已是最新：第 20%s 期（%s），无需更新。" % (latest_issue, draws[0]["d"]))
+        print("已是最新：第 20%s 期（%s），无需更新。" % (latest["i"], latest["d"]))
         return
 
     merged = sorted(draws + new_draws, key=lambda d: d["i"], reverse=True)
