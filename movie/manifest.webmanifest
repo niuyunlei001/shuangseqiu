@@ -1,0 +1,19 @@
+{
+  "name": "幕间 · 影视聚合搜索",
+  "short_name": "幕间",
+  "description": "手机端影视聚合搜索：一个入口搜电影、剧集、动漫，看简介与正版观看渠道。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./index.html#/",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#08090e",
+  "theme_color": "#08090e",
+  "categories": ["entertainment", "video"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
