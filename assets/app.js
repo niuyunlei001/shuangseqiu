@@ -31,6 +31,7 @@
     pageSize: 30,
     pickHistory: [],
     advice: null,
+    adviceMode: 'stat',
     seg: 'red'
   };
 
@@ -509,7 +510,161 @@
     return idx.slice(0, n);
   }
 
+  /* ---------------- AI 推测：马尔可夫转移 + 蒙特卡洛 ---------------- */
+  function aiPredict(draws, win, sims) {
+    var c = cfg();
+    win = Math.min(win || 300, draws.length);
+    sims = sims || 20000;
+    var N = c.red.max, B = c.blue.max;
+    var freq = new Array(N + 1).fill(0);
+    var gap = new Array(N + 1).fill(draws.length);
+    var trans = [];
+    for (var i = 0; i <= N; i++) trans.push(new Array(N + 1).fill(0));
+    var bFreq = new Array(B + 1).fill(0), bGap = new Array(B + 1).fill(draws.length);
+
+    for (var t = 0; t < win; t++) {
+      var d = draws[t];
+      for (var a = 0; a < d.r.length; a++) {
+        var n = d.r[a];
+        freq[n]++;
+        if (gap[n] === draws.length) gap[n] = t;
+        if (t + 1 < win) {
+          var prev = draws[t + 1].r;
+          for (var p = 0; p < prev.length; p++) if (prev[p] !== n) trans[prev[p]][n]++;
+        }
+      }
+      for (var q = 0; q < d.b.length; q++) {
+        var bn = d.b[q];
+        bFreq[bn]++;
+        if (bGap[bn] === draws.length) bGap[bn] = t;
+      }
+    }
+
+    // 条件概率：上期出现的号码 → 本期某号出现的转移概率
+    var lastSet = draws[0].r;
+    var cond = new Array(N + 1).fill(0);
+    for (var j = 1; j <= N; j++) {
+      var acc = 0;
+      for (var k = 0; k < lastSet.length; k++) {
+        var base = lastSet[k];
+        acc += (trans[base][j] + 0.5) / (freq[base] + 1);
+      }
+      cond[j] = lastSet.length ? acc / lastSet.length : 0;
+    }
+
+    function maxOf(arr) {
+      var m = 0;
+      for (var i = 1; i < arr.length; i++) if (arr[i] > m) m = arr[i];
+      return m || 1;
+    }
+    var mF = maxOf(freq), mG = Math.min(maxOf(gap), 60), mC = maxOf(cond);
+    var w = new Array(N + 1).fill(0);
+    for (var x = 1; x <= N; x++) {
+      w[x] = 0.40 * (cond[x] / mC)
+           + 0.30 * (freq[x] / mF)
+           + 0.20 * (Math.min(gap[x], 60) / mG)
+           + 0.10 / N;
+    }
+
+    var hit = new Array(N + 1).fill(0);
+    var valid = 0;
+    for (var s = 0; s < sims; s++) {
+      var used = {}, pick = [];
+      for (var y = 0; y < c.red.count; y++) {
+        var num = weightedPick(w, used, N);
+        used[num] = 1;
+        pick.push(num);
+      }
+      pick = pick.slice().sort(function (a, b) { return a - b; });
+      if (!structureOk(pick, lastSet)) continue;
+      valid++;
+      for (var z = 0; z < pick.length; z++) hit[pick[z]]++;
+    }
+
+    // 确定性求解：在权重最高的号码中枚举合法组合，取后验概率最大的那注
+    var order = [];
+    for (var o = 1; o <= N; o++) order.push(o);
+    order.sort(function (a, b) { return w[b] - w[a]; });
+    var pool = order.slice(0, Math.min(N, c.red.count + 5));
+    var combos = [];
+    (function walk(start, chosen) {
+      if (chosen.length === c.red.count) {
+        var reds = chosen.slice().sort(function (a, b) { return a - b; });
+        if (structureOk(reds, lastSet)) {
+          var sc = 0;
+          for (var si = 0; si < reds.length; si++) sc += Math.log(w[reds[si]] + 1e-6);
+          combos.push({ r: reds, score: sc });
+        }
+        return;
+      }
+      for (var ci = start; ci < pool.length; ci++) {
+        chosen.push(pool[ci]);
+        walk(ci + 1, chosen);
+        chosen.pop();
+      }
+    })(0, []);
+    combos.sort(function (a, b) { return b.score - a.score; });
+
+    var bMaxF = maxOf(bFreq), bMaxG = Math.min(maxOf(bGap), 40) || 1;
+    var bw = new Array(B + 1).fill(0);
+    for (var bb = 1; bb <= B; bb++) {
+      bw[bb] = 0.6 * (bFreq[bb] / bMaxF) + 0.4 * (Math.min(bGap[bb], 40) / bMaxG);
+    }
+    var blueRank = [];
+    for (var v = 1; v <= B; v++) blueRank.push(v);
+    blueRank.sort(function (a2, b2) { return bw[b2] - bw[a2]; });
+
+    var probs = [];
+    for (var m = 1; m <= N; m++) probs.push({ n: m, p: valid ? hit[m] / valid : 0 });
+    probs.sort(function (a3, b3) { return b3.p - a3.p; });
+
+    var tickets = [];
+    for (var r = 0; r < 5 && r < combos.length; r++) {
+      var rot = blueRank.slice(r % B).concat(blueRank.slice(0, r % B));
+      tickets.push({ r: combos[r].r, b: rot.slice(0, c.blue.count).sort(function (a4, b4) { return a4 - b4; }) });
+    }
+    if (!tickets.length) {
+      var fb = {}, fr = [];
+      while (fr.length < c.red.count) {
+        var mm = 1 + Math.floor(Math.random() * N);
+        if (!fb[mm]) { fb[mm] = 1; fr.push(mm); }
+      }
+      tickets.push({ r: fr.sort(function (a5, b5) { return a5 - b5; }), b: blueRank.slice(0, c.blue.count) });
+    }
+
+    return {
+      tickets: tickets, probs: probs, sims: sims, win: win, valid: valid,
+      blueRank: blueRank, blueFreq: bFreq, blueGap: bGap
+    };
+  }
+
+  function computeAI() {
+    var c = cfg(), draws = data().draws;
+    var res = aiPredict(draws, 300, 20000);
+    var t = res.tickets[0];
+    var sum = t.r.reduce(function (a, b) { return a + b; }, 0);
+    var odd = t.r.filter(function (n) { return n % 2; }).length;
+    var z = [0, 0, 0];
+    t.r.forEach(function (n) { z[zoneOf(n, c.red.max)]++; });
+    var dup = t.r.filter(function (n) { return draws[0].r.indexOf(n) > -1; }).length;
+
+    state.advice = {
+      mode: 'ai',
+      tickets: res.tickets,
+      factors: {
+        sum: sum, odd: odd, zone: z, dup: dup,
+        win: res.win, total: draws.length, sims: res.sims, valid: res.valid,
+        count: c.red.count, redLabel: c.redLabel, blueLabel: c.blueLabel,
+        probs: res.probs, blue: t.b[0],
+        blueFreq: res.blueFreq[t.b[0]] || 0,
+        blueGap: res.blueGap[t.b[0]] || 0
+      }
+    };
+    renderAdvice();
+  }
+
   function computeAdvice() {
+    if (state.adviceMode === 'ai') { computeAI(); return; }
     var c = cfg();
     var draws = data().draws;
     var res = generate(draws, 5, 2600, 100);
@@ -544,7 +699,7 @@
     if (!a) return;
     var main = a.tickets[0], f = a.factors;
 
-    $('#adviceIssue').textContent = '下一期 · 尚未开奖';
+    $('#adviceIssue').textContent = a.mode === 'ai' ? '下一期 · AI 推测结果' : '下一期 · 尚未开奖';
     $('#adviceMain').innerHTML = ticketHTML(main.r, main.b, 'xl');
     $('#adviceSub').innerHTML = '和值 <b style="color:var(--text)">' + f.sum + '</b> · 奇偶 ' + f.odd + ':' + (f.count - f.odd) +
       ' · 三区 ' + f.zone.join(':') + ' · 与上期重号 ' + f.dup + ' 个';
@@ -558,18 +713,32 @@
       '</div>';
     }).join('') : '<div class="muted">暂无备选</div>';
 
-    var hotTxt = f.hot.map(function (h) { return pad2(h.n) + ' · ' + h.c + '次'; }).join('　');
-    var coldTxt = f.cold.map(function (h) { return pad2(h.n) + ' · ' + h.c + '期'; }).join('　');
+    if (a.mode === 'ai') {
+      var topProbs = f.probs.slice(0, 5).map(function (h) {
+        return pad2(h.n) + ' · ' + (h.p * 100).toFixed(1) + '%';
+      }).join('　');
+      $('#adviceFactors').innerHTML =
+        factor('模型', '马尔可夫 + 蒙特卡洛', '模拟 ' + fmtNum(f.sims) + ' 次（有效 ' + fmtNum(f.valid) + ' 次），样本近 ' + f.win + ' 期', 'wide') +
+        factor('入选概率最高（' + f.redLabel + '）', topProbs, '按模型后验概率排序', 'wide') +
+        factor('和值', String(f.sum), f.redLabel + '总和') +
+        factor('奇偶 / 三区', f.odd + ':' + (f.count - f.odd), '三区 ' + f.zone.join(':')) +
+        factor(f.blueLabel + ' ' + main.b.map(pad2).join(' '),
+          '近' + f.win + '期 ' + f.blueFreq + ' 次',
+          '已连续 ' + f.blueGap + ' 期未出', 'wide');
+    } else {
+      var hotTxt = f.hot.map(function (h) { return pad2(h.n) + ' · ' + h.c + '次'; }).join('　');
+      var coldTxt = f.cold.map(function (h) { return pad2(h.n) + ' · ' + h.c + '期'; }).join('　');
 
-    $('#adviceFactors').innerHTML =
-      factor('分析样本', '近 ' + f.win + ' 期', '全量 ' + fmtNum(f.total) + ' 期历史数据', 'wide') +
-      factor('热号（' + f.redLabel + '出现最多）', hotTxt, '近' + f.win + '期统计') +
-      factor('冷号（遗漏最久）', coldTxt, '距上次开出') +
-      factor('和值', String(f.sum), '近' + f.win + '期有 ' + f.share + '% 落在 ' + f.sumLo + '–' + f.sumHi) +
-      factor('奇偶 / 三区', f.odd + ':' + (f.count - f.odd), '三区 ' + f.zone.join(':')) +
-      factor(f.blueLabel + ' ' + pad2(f.blue),
-        '近' + f.win + '期 ' + f.blueFreq + ' 次',
-        '已连续 ' + f.blueMiss + ' 期未出', 'wide');
+      $('#adviceFactors').innerHTML =
+        factor('分析样本', '近 ' + f.win + ' 期', '全量 ' + fmtNum(f.total) + ' 期历史数据', 'wide') +
+        factor('热号（' + f.redLabel + '出现最多）', hotTxt, '近' + f.win + '期统计') +
+        factor('冷号（遗漏最久）', coldTxt, '距上次开出') +
+        factor('和值', String(f.sum), '近' + f.win + '期有 ' + f.share + '% 落在 ' + f.sumLo + '–' + f.sumHi) +
+        factor('奇偶 / 三区', f.odd + ':' + (f.count - f.odd), '三区 ' + f.zone.join(':')) +
+        factor(f.blueLabel + ' ' + pad2(f.blue),
+          '近' + f.win + '期 ' + f.blueFreq + ' 次',
+          '已连续 ' + f.blueMiss + ' 期未出', 'wide');
+    }
   }
 
   function factor(label, value, hint, cls) {
@@ -984,6 +1153,14 @@
     $('#adviceRefresh').addEventListener('click', function () {
       computeAdvice();
       toast('已重新计算');
+    });
+    $('#adviceMode').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-mode]');
+      if (!b || b.dataset.mode === state.adviceMode) return;
+      state.adviceMode = b.dataset.mode;
+      $$('#adviceMode button').forEach(function (x) { x.classList.toggle('is-active', x === b); });
+      state.advice = null;
+      computeAdvice();
     });
     $('#adviceCopy').addEventListener('click', function () {
       copyText(ticketText(state.advice.tickets[0]));
