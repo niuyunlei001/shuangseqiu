@@ -22,7 +22,7 @@
     }
   };
 
-  var APP_VERSION = '13';   // 与 sw.js 的 CACHE 版本号保持一致
+  var APP_VERSION = '14';   // 与 sw.js 的 CACHE 版本号保持一致
 
   var state = {
     game: 'ssq',    view: 'records',
@@ -936,7 +936,7 @@
       $('#statsNote').textContent = '遗漏 = 从最新一期往前数，该号码已连续多少期未出现；0 表示最新一期刚开出。点任意一行可查看该号码的详细遗漏。';
     } else if (state.seg === 'trend') {
       html = trendHTML(c);
-      $('#statsNote').textContent = '最近 30 期走势：每期为一点，从左到右由旧到新。和值反映整体大小，奇数个数反映奇偶结构，重号数与上一期相比。';
+      $('#statsNote').textContent = '号码走势图：列是号码、行是最近 30 期（自上而下由新到旧）。红球表示该期开出，灰数字表示该期时的遗漏期数。';
     } else {
       var keys = Object.keys(s.buckets).map(Number).sort(function (a, b) { return a - b; });
       var maxV = Math.max.apply(null, keys.map(function (k) { return s.buckets[k]; }));
@@ -968,11 +968,39 @@
     '</div>';
   }
 
-  /* 走势图 */
+  /* 走势图：号码走势表格（列=号码，行=期次）+ 指标折线 */
   function trendHTML(c) {
     var draws = data().draws, N = 30;
     if (!draws.length) return '<div class="empty">暂无数据</div>';
-    var arr = draws.slice(0, N).reverse();
+    var arr = draws.slice(0, N).reverse();   // 旧 → 新
+
+    function buildGrid(max, pick, cls) {
+      var miss = new Array(max + 1).fill(0), rows = [];
+      for (var i = 0; i < arr.length; i++) {
+        var d = arr[i], hits = pick(d), cells = [];
+        for (var n = 1; n <= max; n++) {
+          if (hits.indexOf(n) > -1) { cells.push(0); miss[n] = 0; }
+          else { miss[n] += 1; cells.push(miss[n]); }
+        }
+        rows.push({ i: d.i, cells: cells });
+      }
+      var head = '<tr><th class="trend-grid__corner"></th>';
+      for (var h = 1; h <= max; h++) head += '<th>' + pad2(h) + '</th>';
+      head += '</tr>';
+      var body = rows.slice().reverse().map(function (row) {
+        return '<tr><th>' + row.i + '</th>' + row.cells.map(function (v, k) {
+          return v === 0
+            ? '<td class="trend-cell is-hit">' + pad2(k + 1) + '</td>'
+            : '<td class="trend-cell is-gap">' + v + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+      return '<div class="trend-grid-wrap"><table class="trend-grid ' + (cls || '') + '">' +
+        '<thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+    }
+
+    var redGrid = buildGrid(c.red.max, function (d) { return d.r; }, '');
+    var blueGrid = buildGrid(c.blue.max, function (d) { return d.b; }, 'trend-grid--blue');
+
     var sums = [], odds = [], reps = [];
     for (var i = 0; i < arr.length; i++) {
       var d = arr[i];
@@ -983,13 +1011,17 @@
       if (prev) for (var k = 0; k < d.r.length; k++) if (prev.r.indexOf(d.r[k]) > -1) rep++;
       reps.push(rep);
     }
-    return '<div class="trend-wrap">' +
+
+    return '<div class="trend-sec-title">' + c.redLabel + '走势 · 上→下由新到旧，格内数字为该期时的遗漏期数</div>' +
+      redGrid +
+      '<div class="trend-sec-title">' + c.blueLabel + '走势</div>' +
+      blueGrid +
+      '<div class="trend-sec-title">指标走势</div>' +
       trendBlock('和值走势', sums, '#e4393c', '') +
       trendBlock('奇数个数', odds, '#f0b74a', ' 个') +
       trendBlock('与上期重号', reps, '#4a8ef0', ' 个') +
       '<div class="trend-axis"><span>' + issue(arr[0].i) + '</span><span>' +
-        issue(arr[arr.length - 1].i) + '</span></div>' +
-    '</div>';
+        issue(arr[arr.length - 1].i) + '</span></div>';
   }
 
   function trendBlock(title, vals, color, unit) {
