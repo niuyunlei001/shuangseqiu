@@ -46,6 +46,13 @@
 
 <main id="main">
   <section class="view" id="view-records" data-view="records">
+    <div class="next-card" id="nextCard" hidden>
+      <div>
+        <div class="next-card__label">下期开奖</div>
+        <div class="next-card__issue" id="nextIssue">—</div>
+      </div>
+      <div class="next-card__count" id="nextCount">—</div>
+    </div>
     <div class="card latest-card" id="latestCard"></div>
     <div class="data-stamp" id="dataStamp"></div>
 
@@ -138,11 +145,16 @@
       </div>
       <button class="btn btn--primary btn--sm" id="ticketAdd">添加号码</button>
     </div>
+    <div class="ticket-summary" id="ticketSummary" hidden></div>
     <div id="ticketList" class="stack"></div>
     <div class="empty" id="ticketEmpty" hidden>还没有保存的号码，点右上角「添加号码」开始</div>
+    <div class="btn-row">
+      <button class="btn btn--sm" id="ticketExport">导出备份</button>
+      <button class="btn btn--sm" id="ticketImport">导入备份</button>
+    </div>
     <div class="notice">
       <b>关于守号核对</b>
-      <p>核对只依据本 App 内置的开奖数据，从你添加号码当天起逐期计算；奖级按官方规则判定，<b>不含复式、胆拖与追加</b>。金额估算中，一、二等奖取当期官方单注奖金（未公布时显示「待公布」），其余奖级按固定奖金计算，<b>不作为兑奖凭据</b>，实际中奖以彩票中心和官方公告为准。</p>
+      <p>核对只依据本 App 内置的开奖数据，从你添加号码当天起逐期计算；奖级按官方规则判定，<b>不含追加投注</b>，支持单式、复式与胆拖（胆码标记为金色描边）。金额估算中，一、二等奖取当期官方单注奖金（未公布时显示「待公布」），其余奖级按固定奖金计算，<b>不作为兑奖凭据</b>，实际中奖以彩票中心和官方公告为准。</p>
     </div>
   </section>
 

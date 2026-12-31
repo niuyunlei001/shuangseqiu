@@ -94,6 +94,68 @@
     return h;
   }
 
+  /* 组合数 / 复式·胆拖展开 */
+  function comb(n, k) {
+    if (k < 0 || n < k) return 0;
+    var r = 1;
+    for (var i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return Math.round(r);
+  }
+  function tkDan(t) { return t.dan || []; }
+  function tkTuo(t) { return t.tuo || t.r || []; }
+  function ticketCount(t, c) {
+    var need = c.red.count - tkDan(t).length;
+    return comb(tkTuo(t).length, need) * comb(t.b.length, c.blue.count);
+  }
+  function ticketBalls(t, c, size) {
+    var h = '';
+    tkDan(t).forEach(function (n) {
+      h += '<span class="ball red ' + (size || 'sm') + ' is-dan">' + pad2(n) + '</span>';
+    });
+    tkTuo(t).forEach(function (n) { h += ballHTML(n, 'red', size); });
+    h += '<span class="plus">+</span>';
+    t.b.forEach(function (n) { h += ballHTML(n, 'blue', size); });
+    return h;
+  }
+  function expandTicket(t, c, cap) {
+    cap = cap || 2000;
+    var dan = tkDan(t), tuo = tkTuo(t);
+    var need = c.red.count - dan.length;
+    var reds = [], blues = [], out = [];
+    if (need <= 0) {
+      reds.push(dan.slice());
+    } else {
+      var cur = [];
+      (function walk(start) {
+        if (cur.length === need) { reds.push(dan.concat(cur)); return; }
+        for (var i = start; i < tuo.length; i++) {
+          cur.push(tuo[i]);
+          walk(i + 1);
+          cur.pop();
+        }
+      })(0);
+    }
+    var curB = [];
+    (function walkB(start) {
+      if (curB.length === c.blue.count) { blues.push(curB.slice()); return; }
+      for (var i = start; i < t.b.length; i++) {
+        curB.push(t.b[i]);
+        walkB(i + 1);
+        curB.pop();
+      }
+    })(0);
+    for (var a = 0; a < reds.length; a++) {
+      for (var b = 0; b < blues.length; b++) {
+        if (out.length >= cap) return out;
+        out.push({
+          r: reds[a].slice().sort(function (x, y) { return x - y; }),
+          b: blues[b].slice().sort(function (x, y) { return x - y; })
+        });
+      }
+    }
+    return out;
+  }
+
   /* ---------------- 数据加载 ---------------- */
   function loadGame(key, cb) {
     if (store[key]) { cb && cb(); return; }
@@ -135,6 +197,7 @@
     state.advice = null;
     if (state.view === 'advice') computeAdvice();
     if (state.view === 'stats') { renderStats(); }
+    renderNext();
     renderTickets();
     updateStaticLabels();
   }
@@ -866,9 +929,9 @@
       order3.sort(function (a, b) { return s.redMiss[b] - s.redMiss[a]; });
       var mn3 = s.redMiss[order3[order3.length - 1]], mx3 = s.redMiss[order3[0]];
       html = '<div class="bar-list">' + order3.map(function (n) {
-        return barRow(pad2(n), ratio(s.redMiss[n], mn3, mx3), 'red', s.redMiss[n] + ' 期');
+        return barRow(pad2(n), ratio(s.redMiss[n], mn3, mx3), 'red', s.redMiss[n] + ' 期', n);
       }).join('') + '</div>';
-      $('#statsNote').textContent = '遗漏 = 从最新一期往前数，该号码已连续多少期未出现；0 表示最新一期刚开出。';
+      $('#statsNote').textContent = '遗漏 = 从最新一期往前数，该号码已连续多少期未出现；0 表示最新一期刚开出。点任意一行可查看该号码的详细遗漏。';
     } else {
       var keys = Object.keys(s.buckets).map(Number).sort(function (a, b) { return a - b; });
       var maxV = Math.max.apply(null, keys.map(function (k) { return s.buckets[k]; }));
@@ -891,13 +954,103 @@
     return 0.16 + 0.84 * (v - min) / (max - min);
   }
 
-  function barRow(label, r, color, val) {
-    return '<div class="bar-row">' +
+  function barRow(label, r, color, val, num) {
+    return '<div class="bar-row"' + (num ? ' data-num="' + num + '"' : '') + '>' +
       '<span class="bar-row__num">' + label + '</span>' +
       '<div class="bar-row__track"><div class="bar-row__fill ' + color + '" style="width:' +
       Math.max(2, r * 100) + '%"></div></div>' +
       '<span class="bar-row__val">' + val + '</span>' +
     '</div>';
+  }
+
+  /* ---------------- 下期开奖倒计时 ---------------- */
+  var SCHEDULE = {
+    ssq: { days: [0, 2, 4], h: 21, m: 15, text: '每周二、四、日 21:15' },
+    dlt: { days: [1, 3, 6], h: 21, m: 25, text: '每周一、三、六 21:25' }
+  };
+  var nextTimer = null;
+
+  function nextDrawTime(g, now) {
+    var s = SCHEDULE[g];
+    if (!s) return null;
+    for (var i = 0; i <= 7; i++) {
+      var d = new Date(now.getTime());
+      d.setDate(d.getDate() + i);
+      d.setHours(s.h, s.m, 0, 0);
+      if (s.days.indexOf(d.getDay()) > -1 && d.getTime() > now.getTime()) return d;
+    }
+    return null;
+  }
+
+  function nextIssueLabel(last, when) {
+    var yy = +last.i.slice(0, 2), seq = +last.i.slice(2) + 1;
+    var wy = when.getFullYear() % 100;
+    if (wy > yy) { yy = wy; seq = 1; }
+    var pad = seq < 10 ? '00' : (seq < 100 ? '0' : '');
+    return '20' + (yy < 10 ? '0' + yy : yy) + pad + seq;
+  }
+
+  function renderNext() {
+    var card = $('#nextCard');
+    if (!card) return;
+    var d = data();
+    if (!d || !d.draws.length) { card.hidden = true; return; }
+    var when = nextDrawTime(state.game, new Date());
+    if (!when) { card.hidden = true; return; }
+    card.hidden = false;
+    $('#nextIssue').textContent = '第 ' + nextIssueLabel(d.draws[0], when) + ' 期 · ' + SCHEDULE[state.game].text;
+    tickNext();
+    if (nextTimer) clearInterval(nextTimer);
+    nextTimer = setInterval(tickNext, 1000);
+  }
+
+  function tickNext() {
+    var when = nextDrawTime(state.game, new Date());
+    var box = $('#nextCount');
+    if (!when || !box) return;
+    var diff = when.getTime() - Date.now();
+    if (diff <= 0) { box.textContent = '正在开奖'; return; }
+    var s = Math.floor(diff / 1000);
+    var dd = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), mm = Math.floor(s % 3600 / 60);
+    box.innerHTML = dd > 0
+      ? '<b>' + dd + '</b> 天 ' + hh + ' 时 ' + mm + ' 分'
+      : '<b>' + hh + '</b> 时 ' + mm + ' 分 ' + (s % 60) + ' 秒';
+  }
+
+  /* ---------------- 号码遗漏详情 ---------------- */
+  function missDetail(num) {
+    var c = cfg();
+    if (num > c.red.max) return;
+    var draws = data().draws;
+    var pos = [];
+    for (var i = 0; i < draws.length; i++) if (draws[i].r.indexOf(num) > -1) pos.push(i);
+    var gaps = [];
+    for (var k = 0; k < pos.length; k++) {
+      var prev = k + 1 < pos.length ? pos[k + 1] : draws.length;
+      gaps.push(prev - pos[k] - 1);
+    }
+    var cur = pos.length ? pos[0] : draws.length;
+    var avg = gaps.length ? (gaps.reduce(function (a, b) { return a + b; }, 0) / gaps.length) : 0;
+    var mx = gaps.length ? Math.max.apply(null, gaps) : 0;
+    var expect = draws.length * c.red.count / c.red.max;
+    var recent = pos.slice(0, 8).map(function (p) { return issue(draws[p].i); });
+
+    $('#sheetBody').innerHTML =
+      '<div class="detail__head"><div><div class="detail__issue">' + c.redLabel + ' ' + pad2(num) + ' 遗漏详情</div>' +
+        '<div class="detail__date">统计全部 ' + fmtNum(draws.length) + ' 期</div></div>' +
+        '<button class="btn btn--ghost btn--sm" data-close>关闭</button></div>' +
+      '<div class="detail__grid">' +
+        '<div class="detail__cell"><span>当前遗漏</span><b>' + cur + ' 期</b></div>' +
+        '<div class="detail__cell"><span>平均遗漏</span><b>' + avg.toFixed(1) + ' 期</b></div>' +
+        '<div class="detail__cell"><span>最大遗漏</span><b>' + mx + ' 期</b></div>' +
+        '<div class="detail__cell"><span>出现次数</span><b>' + fmtNum(pos.length) + ' 次</b></div>' +
+        '<div class="detail__cell"><span>理论期望</span><b>' + fmtNum(Math.round(expect)) + ' 次</b></div>' +
+        '<div class="detail__cell"><span>当前处于</span><b>' +
+          (cur > avg * 1.5 ? '偏冷' : (cur < avg * 0.5 ? '偏热' : '正常')) + '</b></div>' +
+      '</div>' +
+      '<div class="detail__note">最近开出：' + (recent.length ? recent.join('、') : '从未开出') + '</div>';
+    $('#modal').hidden = false;
+    document.body.style.overflow = 'hidden';
   }
 
   /* ---------------- 守号（我的号码） ---------------- */
@@ -958,62 +1111,103 @@
   }
 
   function evaluateTicket(t) {
-    var g = state.game;
+    var g = state.game, c = cfg();
     var draws = data().draws;
+    var combos = expandTicket(t, c, 2000);
+    var count = ticketCount(t, c) || 1;
     var total = 0, best = 0, bestDraw = null, last = null;
     var money = 0, hits = 0, pending = false;
     for (var i = draws.length - 1; i >= 0; i--) {
       var d = draws[i];
       if (d.d < t.ts) continue;
       total++;
-      var rh = 0, bh = 0, k;
-      for (k = 0; k < t.r.length; k++) if (d.r.indexOf(t.r[k]) > -1) rh++;
-      for (k = 0; k < t.b.length; k++) if (d.b.indexOf(t.b[k]) > -1) bh++;
-      var p = prizeOf(rh, bh, g);
-      if (p) {
-        hits++;
-        money += prizeMoney(p, d, g);
-        if (p <= 2 && !prizeMoney(p, d, g)) pending = true;
-        if (!best || p < best) { best = p; bestDraw = d; }
+      var dMoney = 0, dBest = 0, dRh = 0, dBh = 0;
+      for (var k = 0; k < combos.length; k++) {
+        var cm = combos[k], rh = 0, bh = 0, q;
+        for (q = 0; q < cm.r.length; q++) if (d.r.indexOf(cm.r[q]) > -1) rh++;
+        for (q = 0; q < cm.b.length; q++) if (d.b.indexOf(cm.b[q]) > -1) bh++;
+        var p = prizeOf(rh, bh, g);
+        if (p) {
+          hits++;
+          dMoney += prizeMoney(p, d, g);
+          if (p <= 2 && !prizeMoney(p, d, g)) pending = true;
+          if (!dBest || p < dBest) dBest = p;
+          if (!best || p < best) { best = p; bestDraw = d; }
+        }
+        if (rh > dRh) dRh = rh;
+        if (bh > dBh) dBh = bh;
       }
-      last = { d: d, rh: rh, bh: bh };
+      money += dMoney;
+      last = { d: d, rh: dRh, bh: dBh };
     }
-    return { total: total, best: best, bestDraw: bestDraw, last: last, money: money, hits: hits, pending: pending };
+    return {
+      total: total, best: best, bestDraw: bestDraw, last: last,
+      money: money, hits: hits, pending: pending, count: count, combos: combos.length
+    };
   }
 
-  function addTicket(r, b) {
-    var list = ticketsOf(state.game);
-    var key = r.join(',') + '|' + b.join(',');
+  function addTicket(t) {
+    var g = state.game;
+    var list = ticketsOf(g);
+    var key = tkDan(t).join(',') + '|' + tkTuo(t).join(',') + '|' + t.b.join(',');
     for (var i = 0; i < list.length; i++) {
-      if (list[i].r.join(',') + '|' + list[i].b.join(',') === key) {
+      if (tkDan(list[i]).join(',') + '|' + tkTuo(list[i]).join(',') + '|' + list[i].b.join(',') === key) {
         toast('这注已经在守号里了');
         return;
       }
     }
-    list.unshift({ r: r.slice(), b: b.slice(), ts: todayKey() });
-    saveTickets(state.game, list);
+    list.unshift({ dan: (t.dan || []).slice(), tuo: (t.tuo || []).slice(), b: t.b.slice(), ts: todayKey() });
+    saveTickets(g, list);
     renderTickets();
     toast('已加入守号');
   }
 
   function renderTickets() {
-    var g = state.game;
+    var g = state.game, c = cfg();
     var list = ticketsOf(g);
+    var evs = list.map(function (t) { return evaluateTicket(t); });
     $('#ticketEmpty').hidden = list.length > 0;
+
+    var invest = 0, gain = 0, totalBets = 0;
+    list.forEach(function (t, i) {
+      invest += evs[i].total * evs[i].count * 2;
+      gain += evs[i].money;
+      totalBets += evs[i].count;
+    });
+    var sum = $('#ticketSummary');
+    if (sum) {
+      sum.hidden = !list.length;
+      if (list.length) {
+        var net = gain - invest;
+        sum.innerHTML =
+          '<span>累计投入 <b>¥' + fmtNum(invest) + '</b></span>' +
+          '<span>累计中奖 <b>¥' + fmtNum(gain) + '</b></span>' +
+          '<span class="' + (net >= 0 ? 'pos' : 'neg') + '">' + (net >= 0 ? '盈' : '亏') +
+            ' <b>¥' + fmtNum(Math.abs(net)) + '</b></span>';
+      }
+    }
+
     $('#ticketList').innerHTML = list.map(function (t, i) {
-      var ev = evaluateTicket(t);
+      var ev = evs[i];
+      var dan = tkDan(t), tuo = tkTuo(t);
+      var kind = dan.length ? '胆拖'
+        : (tuo.length > c.red.count || t.b.length > c.blue.count ? '复式' : '单式');
+      var spec = kind === '单式' ? ''
+        : kind + ' ' + (dan.length ? dan.length + '胆' : '') + (dan.length + tuo.length) + '+' + t.b.length +
+          ' · ' + ev.count + ' 注/期';
       var name = ev.best ? PRIZE_NAMES[g][ev.best] : '';
       var lastTxt = ev.last
         ? ('最近第 ' + issue(ev.last.d.i) + ' 期 · 中 ' + ev.last.rh + '+' + ev.last.bh)
         : '等待开奖';
-      var moneyTxt = ev.hits
-        ? ' · 中奖 <b>' + (ev.money ? '¥' + fmtNum(ev.money) : '—') + '</b>' + (ev.pending ? '（待公布）' : '')
-        : '';
+      var moneyTxt = ev.money
+        ? ' · 中奖 <b>¥' + fmtNum(ev.money) + '</b>' + (ev.pending ? '（含待公布）' : '')
+        : (ev.hits ? ' · 中奖 <b>—</b>（待公布）' : '');
       return '<div class="ticket-card' + (ev.best && ev.best <= 2 ? ' ticket-card--hit' : '') + '">' +
-        '<div class="ticket-card__balls"><div class="ball-row">' + ticketHTML(t.r, t.b, 'sm') + '</div></div>' +
+        '<div class="ticket-card__balls"><div class="ball-row">' + ticketBalls(t, c, 'sm') + '</div></div>' +
+        (spec ? '<div class="ticket-card__spec">' + spec + '</div>' : '') +
         '<div class="ticket-card__foot">' +
-          '<div class="ticket-card__stat">已跟 <b>' + ev.total + '</b> 期 · 投入 <b>' + (ev.total * 2) + '</b> 元' +
-            moneyTxt + '<br>' + lastTxt + '</div>' +
+          '<div class="ticket-card__stat">已跟 <b>' + ev.total + '</b> 期 · 投入 <b>' +
+            fmtNum(ev.total * ev.count * 2) + '</b> 元' + moneyTxt + '<br>' + lastTxt + '</div>' +
           '<div class="ticket-card__right">' +
             (name ? '<span class="prize-tag">最佳 ' + name + '</span>' : '<span class="muted">未中奖</span>') +
             '<button class="ticket-del" data-del="' + i + '">删除</button>' +
@@ -1023,8 +1217,63 @@
     }).join('');
   }
 
+  function openExport() {
+    var txt = JSON.stringify({ v: 1, tickets: ticketsAll() });
+    state.backupText = txt;
+    $('#sheetBody').innerHTML =
+      '<div class="detail__head"><div><div class="detail__issue">导出守号备份</div>' +
+        '<div class="detail__date">复制下面这段文字保存，换设备后用「导入备份」恢复</div></div>' +
+        '<button class="btn btn--ghost btn--sm" data-close>关闭</button></div>' +
+      '<textarea class="backup-area" readonly>' + txt + '</textarea>' +
+      '<button class="btn btn--primary btn--block" data-backup-copy>复制备份内容</button>';
+    $('#modal').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function openImport() {
+    $('#sheetBody').innerHTML =
+      '<div class="detail__head"><div><div class="detail__issue">导入守号备份</div>' +
+        '<div class="detail__date">粘贴之前导出的内容，会与现有守号合并（重复的自动跳过）</div></div>' +
+        '<button class="btn btn--ghost btn--sm" data-close>关闭</button></div>' +
+      '<textarea class="backup-area" id="backupInput" placeholder="在这里粘贴备份内容"></textarea>' +
+      '<button class="btn btn--primary btn--block" data-backup-ok>开始导入</button>';
+    $('#modal').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function doImport() {
+    var area = $('#backupInput');
+    var raw = (area && area.value) || '';
+    if (!raw.trim()) { toast('请先粘贴备份内容'); return; }
+    var obj;
+    try { obj = JSON.parse(raw); } catch (e) { toast('内容格式不正确'); return; }
+    var src = obj && obj.tickets ? obj.tickets : obj;
+    if (!src || typeof src !== 'object') { toast('内容格式不正确'); return; }
+    var added = 0;
+    ['ssq', 'dlt'].forEach(function (g) {
+      var list = ticketsOf(g);
+      var arr = src[g];
+      if (!arr || !arr.length) return;
+      arr.forEach(function (t) {
+        if (!t || !t.b || !t.b.length) return;
+        var dan = t.dan || [], tuo = t.tuo || t.r || [];
+        if (!tuo.length) return;
+        var key = dan.join(',') + '|' + tuo.join(',') + '|' + t.b.join(',');
+        for (var i = 0; i < list.length; i++) {
+          if (tkDan(list[i]).join(',') + '|' + tkTuo(list[i]).join(',') + '|' + list[i].b.join(',') === key) return;
+        }
+        list.push({ dan: dan, tuo: tuo, b: t.b, ts: t.ts || todayKey() });
+        added++;
+      });
+      saveTickets(g, list);
+    });
+    closeSheet();
+    renderTickets();
+    toast(added ? '已导入 ' + added + ' 注' : '没有新的号码');
+  }
+
   function openPicker() {
-    state.picker = { r: [], b: [] };
+    state.picker = { dan: [], tuo: [], b: [] };
     renderPicker();
     $('#modal').hidden = false;
     document.body.style.overflow = 'hidden';
@@ -1034,25 +1283,40 @@
     var c = cfg(), p = state.picker;
     var rh = '', bh = '', i;
     for (i = 1; i <= c.red.max; i++) {
-      rh += '<button class="pick-num' + (p.r.indexOf(i) > -1 ? ' is-on' : '') +
-        '" data-pick="r" data-num="' + i + '">' + pad2(i) + '</button>';
+      var cls = 'pick-num';
+      if (p.dan.indexOf(i) > -1) cls += ' is-on is-dan';
+      else if (p.tuo.indexOf(i) > -1) cls += ' is-on';
+      rh += '<button class="' + cls + '" data-pick="r" data-num="' + i + '">' + pad2(i) + '</button>';
     }
     for (i = 1; i <= c.blue.max; i++) {
       bh += '<button class="pick-num' + (p.b.indexOf(i) > -1 ? ' is-on' : '') +
         '" data-pick="b" data-num="' + i + '">' + pad2(i) + '</button>';
     }
-    var ready = p.r.length === c.red.count && p.b.length === c.blue.count;
+    var need = c.red.count - p.dan.length;
+    var cnt = (need > 0 ? comb(p.tuo.length, need) : 0) * comb(p.b.length, c.blue.count);
+    var ready = need > 0 && p.tuo.length >= need && p.b.length >= c.blue.count && cnt > 0 && cnt <= 2000;
+    var tip;
+    if (cnt) {
+      tip = '<b>' + cnt + '</b> 注 · <b>' + cnt * 2 + '</b> 元' +
+        (p.dan.length ? ' · 胆码每注必含' : (cnt > 1 ? ' · 复式投注' : ''));
+    } else {
+      tip = '至少选 ' + c.red.count + ' 个' + c.redLabel + ' + ' + c.blue.count + ' 个' + c.blueLabel;
+    }
     $('#sheetBody').innerHTML =
       '<div class="detail__head"><div><div class="detail__issue">添加守号 · ' + c.name + '</div>' +
-        '<div class="detail__date">点选 ' + c.red.count + ' 个' + c.redLabel + ' + ' +
-        c.blue.count + ' 个' + c.blueLabel + '</div></div>' +
+        '<div class="detail__date">' + c.redLabel + '：点 1 次为拖码，再点 1 次设为胆码，第 3 次取消</div></div>' +
         '<button class="btn btn--ghost btn--sm" data-close>关闭</button></div>' +
-      '<div class="pick-label">' + c.redLabel + '<span>' + p.r.length + '/' + c.red.count + '</span></div>' +
+      '<div class="pick-label">' + c.redLabel +
+        '<span>' + (p.dan.length ? '胆 ' + p.dan.length + ' · ' : '') +
+        '共 ' + (p.dan.length + p.tuo.length) + ' 个</span></div>' +
       '<div class="pick-grid">' + rh + '</div>' +
-      '<div class="pick-label">' + c.blueLabel + '<span>' + p.b.length + '/' + c.blue.count + '</span></div>' +
+      '<div class="pick-label">' + c.blueLabel +
+        '<span>' + p.b.length + ' 个' + (p.b.length > c.blue.count ? '（复式）' : '') + '</span></div>' +
       '<div class="pick-grid">' + bh + '</div>' +
+      '<div class="pick-total">' + tip + '</div>' +
       '<button class="btn btn--primary btn--block" data-picker-ok' +
-        (ready ? '' : ' disabled') + '>保存这注号码</button>';
+        (ready ? '' : ' disabled') + '>' +
+        (ready ? '保存 · ' + cnt + ' 注 ' + cnt * 2 + ' 元' : '保存这注号码') + '</button>';
   }
 
   /* ---------------- 交互 ---------------- */
@@ -1153,7 +1417,7 @@
       var s = e.target.closest('[data-save]');
       if (s) {
         var tk = state.pickHistory[+s.dataset.save];
-        addTicket(tk.r, tk.b);
+        addTicket({ dan: [], tuo: tk.r, b: tk.b });
         return;
       }
       var b = e.target.closest('[data-copy]');
@@ -1179,7 +1443,7 @@
     $('#adviceSave').addEventListener('click', function () {
       if (!state.advice) return;
       var t = state.advice.tickets[0];
-      addTicket(t.r, t.b);
+      addTicket({ dan: [], tuo: t.r, b: t.b });
     });
     $('#adviceAlts').addEventListener('click', function (e) {
       var b = e.target.closest('[data-copy-adv]');
@@ -1204,6 +1468,12 @@
       renderStats();
     });
 
+    $('#ticketExport').addEventListener('click', openExport);
+    $('#ticketImport').addEventListener('click', openImport);
+    $('#statsPanel').addEventListener('click', function (e) {
+      var row = e.target.closest('[data-num]');
+      if (row) missDetail(+row.dataset.num);
+    });
     $('#ticketAdd').addEventListener('click', openPicker);
     $('#ticketList').addEventListener('click', function (e) {
       var b = e.target.closest('[data-del]');
@@ -1215,27 +1485,51 @@
       toast('已删除');
     });
     $('#sheetBody').addEventListener('click', function (e) {
+      function asc(x, y) { return x - y; }
       var n = e.target.closest('[data-pick]');
       if (n && state.picker) {
-        var c = cfg();
-        var kind = n.dataset.pick, num = +n.dataset.num;
-        var arr = state.picker[kind];
-        var maxCount = kind === 'r' ? c.red.count : c.blue.count;
-        var idx = arr.indexOf(num);
-        if (idx > -1) arr.splice(idx, 1);
-        else if (arr.length >= maxCount) { toast('最多选 ' + maxCount + ' 个'); return; }
-        else arr.push(num);
-        arr.sort(function (x, y) { return x - y; });
+        var c = cfg(), p = state.picker, num = +n.dataset.num;
+        if (n.dataset.pick === 'b') {
+          var bi = p.b.indexOf(num);
+          if (bi > -1) p.b.splice(bi, 1);
+          else if (p.b.length >= c.blue.max) { toast('最多选 ' + c.blue.max + ' 个'); return; }
+          else p.b.push(num);
+          p.b.sort(asc);
+          renderPicker();
+          return;
+        }
+        var di = p.dan.indexOf(num), ti = p.tuo.indexOf(num);
+        if (ti > -1) {
+          if (p.dan.length >= c.red.count - 1) { toast('胆码最多 ' + (c.red.count - 1) + ' 个'); return; }
+          p.tuo.splice(ti, 1);
+          p.dan.push(num);
+        } else if (di > -1) {
+          p.dan.splice(di, 1);
+        } else {
+          if (p.dan.length + p.tuo.length >= c.red.max) { toast('最多选 ' + c.red.max + ' 个'); return; }
+          p.tuo.push(num);
+        }
+        p.dan.sort(asc);
+        p.tuo.sort(asc);
         renderPicker();
         return;
       }
+      if (e.target.closest('[data-backup-copy]')) {
+        copyText(state.backupText || '');
+        return;
+      }
+      if (e.target.closest('[data-backup-ok]')) {
+        doImport();
+        return;
+      }
       if (e.target.closest('[data-picker-ok]') && state.picker) {
-        var c2 = cfg();
-        if (state.picker.r.length !== c2.red.count || state.picker.b.length !== c2.blue.count) return;
-        var picked = state.picker;
+        var c2 = cfg(), p2 = state.picker;
+        var need = c2.red.count - p2.dan.length;
+        var cnt = (need > 0 ? comb(p2.tuo.length, need) : 0) * comb(p2.b.length, c2.blue.count);
+        if (!cnt || cnt > 2000) return;
         state.picker = null;
         closeSheet();
-        addTicket(picked.r, picked.b);
+        addTicket({ dan: p2.dan, tuo: p2.tuo, b: p2.b });
       }
     });
 
