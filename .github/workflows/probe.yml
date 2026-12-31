@@ -1,0 +1,26 @@
+name: probe-sources
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 测试各数据源可达性
+        run: |
+          UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+          probe() {
+            code=$(curl -sS -L -m 25 -A "$UA" -o /tmp/out.txt -w '%{http_code}' "$1" 2>/dev/null || echo "ERR")
+            size=$(wc -c < /tmp/out.txt 2>/dev/null | tr -d ' ')
+            echo "RESULT | $code | ${size}B | $1"
+            head -c 100 /tmp/out.txt 2>/dev/null | tr -d '\n' | sed 's/^/       /'
+            echo ""
+          }
+          probe "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq&issueCount=2&pageNo=1&pageSize=2&systemType=PC"
+          probe "https://datachart.500.com/ssq/history/newinc/history.php?start=26900&end=26999"
+          probe "https://kaijiang.500.com/ssq.shtml"
+          probe "https://www.zhcw.com/kjxx/ssq/"
+          probe "https://api.pearktrue.cn/api/lottery/?type=ssq"
+          probe "https://api.vvhan.com/api/lottery?type=ssq"
+          probe "https://api.oioweb.cn/api/common/lottery?type=ssq"
