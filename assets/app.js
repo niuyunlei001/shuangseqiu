@@ -585,24 +585,35 @@
     var order = [];
     for (var o = 1; o <= N; o++) order.push(o);
     order.sort(function (a, b) { return w[b] - w[a]; });
-    var pool = order.slice(0, Math.min(N, c.red.count + 5));
-    var combos = [];
-    (function walk(start, chosen) {
-      if (chosen.length === c.red.count) {
-        var reds = chosen.slice().sort(function (a, b) { return a - b; });
-        if (structureOk(reds, lastSet)) {
-          var sc = 0;
-          for (var si = 0; si < reds.length; si++) sc += Math.log(w[reds[si]] + 1e-6);
-          combos.push({ r: reds, score: sc });
+
+    function enumerate(poolSize) {
+      var pool = order.slice(0, poolSize), out = [];
+      (function walk(start, chosen) {
+        if (chosen.length === c.red.count) {
+          var reds = chosen.slice().sort(function (a, b) { return a - b; });
+          if (structureOk(reds, lastSet)) {
+            var sc = 0;
+            for (var si = 0; si < reds.length; si++) sc += Math.log(w[reds[si]] + 1e-6);
+            out.push({ r: reds, score: sc });
+          }
+          return;
         }
-        return;
-      }
-      for (var ci = start; ci < pool.length; ci++) {
-        chosen.push(pool[ci]);
-        walk(ci + 1, chosen);
-        chosen.pop();
-      }
-    })(0, []);
+        for (var ci = start; ci < pool.length; ci++) {
+          chosen.push(pool[ci]);
+          walk(ci + 1, chosen);
+          chosen.pop();
+        }
+      })(0, []);
+      return out;
+    }
+
+    // 候选池逐步扩大，直到能凑够 5 注满足结构约束的组合
+    var combos = [];
+    var sizes = [c.red.count + 5, c.red.count + 9, c.red.count + 14, N];
+    for (var li = 0; li < sizes.length; li++) {
+      combos = enumerate(Math.min(N, sizes[li]));
+      if (combos.length >= 5) break;
+    }
     combos.sort(function (a, b) { return b.score - a.score; });
 
     var bMaxF = maxOf(bFreq), bMaxG = Math.min(maxOf(bGap), 40) || 1;
