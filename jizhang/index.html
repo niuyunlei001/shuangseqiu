@@ -335,6 +335,42 @@
     background:#fff;border-color:var(--accent);color:var(--accent);font-weight:600;
     box-shadow:0 4px 12px -4px rgba(10,138,102,.35);
   }
+  .cat-pick > span:not(.ci){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cat-pick--add{background:#fff;border:1px dashed #d5e2eb;color:var(--accent);font-weight:600}
+
+  /* ---------- 分类管理 ---------- */
+  .cat-manage{max-height:228px;overflow:auto;border-radius:14px;background:#f8fafb;padding:2px 12px}
+  .cm-row{display:flex;align-items:center;gap:9px;padding:8px 0}
+  .cm-row + .cm-row{border-top:1px solid #eef2f6}
+  .cm-row .cat-ico{width:28px;height:28px;border-radius:9px}
+  .cm-row .cat-ico svg{width:15px;height:15px}
+  .cm-name{flex:1;min-width:0;font-size:13.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cm-tag{font-size:11px;color:var(--muted);background:#eef2f6;border-radius:999px;padding:1px 7px;white-space:nowrap}
+  .cm-del{
+    border:0;background:none;color:#c3ccd6;font-size:15px;line-height:1;
+    padding:5px 3px;cursor:pointer;border-radius:8px;
+  }
+  .cm-del:active{color:var(--danger)}
+  .cat-form input{
+    width:100%;border:1px solid var(--line);background:#f8fafb;border-radius:12px;
+    padding:11px 12px;font-size:14px;color:var(--text);font-family:inherit;outline:none;
+  }
+  .cat-form input:focus{border-color:#bfe6d8;background:#fff}
+  .swatches{display:flex;flex-wrap:wrap;gap:9px;margin-top:10px}
+  .swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer}
+  .swatch.is-on{border-color:var(--text)}
+  .icon-picks{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+  .icon-pick{
+    width:34px;height:34px;border-radius:11px;border:1px solid var(--line);background:#fff;
+    display:grid;place-items:center;color:var(--sub);cursor:pointer;padding:0;
+  }
+  .icon-pick svg{width:17px;height:17px;display:block}
+  .icon-pick.is-on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .cat-add{
+    width:100%;height:44px;margin-top:14px;border:0;border-radius:14px;cursor:pointer;
+    background:linear-gradient(135deg,#11b385,#0a8a66);color:#fff;font-size:14px;font-weight:650;
+    box-shadow:0 8px 18px -10px rgba(10,138,102,.8);
+  }
   .field-row{display:grid;grid-template-columns:1.05fr 1fr;gap:8px}
   .field-row input{
     width:100%;min-width:0;border:1px solid var(--line);background:#f8fafb;
@@ -500,6 +536,30 @@
   </div>
 </div>
 
+<div class="sheet-mask" id="catMask">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="管理分类">
+    <div class="sheet__grip"></div>
+    <div class="sheet__head">
+      <div class="sheet__title">管理分类</div>
+      <button class="sheet__close" id="catClose" aria-label="关闭">✕</button>
+    </div>
+    <p class="sheet__desc">加几类贴合自己生活的分类。删除只支持自定义分类，已经有记账记录的分类要先改掉那些记录。</p>
+    <div class="type-switch" id="catTypeSwitch">
+      <button data-ctype="expense" class="is-on">支出分类</button>
+      <button data-ctype="income">收入分类</button>
+    </div>
+    <div class="field-label">现有分类</div>
+    <div class="cat-manage" id="catManageList"></div>
+    <div class="field-label">新增分类</div>
+    <div class="cat-form">
+      <input id="newCatName" maxlength="6" placeholder="分类名，比如 宠物、健身" autocomplete="off" aria-label="新分类名称">
+      <div class="swatches" id="newCatColors"></div>
+      <div class="icon-picks" id="newCatIcons"></div>
+      <button class="cat-add" id="newCatAdd">添加分类</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -528,6 +588,15 @@
     { id: 'otherIn',  name: '其他', color: '#94a3b8', type: 'income' }
   ];
 
+  var BASE_CATS = CATS.slice();
+  var BASE_INCOME_CATS = INCOME_CATS.slice();
+  var customCats = [];
+
+  var CAT_COLORS = ['#f97316', '#3b82f6', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444',
+    '#10b981', '#f59e0b', '#84cc16', '#14b8a6', '#6366f1', '#94a3b8'];
+  var ICON_KEYS = ['food', 'coffee', 'transport', 'shopping', 'home', 'fun', 'health',
+    'learn', 'social', 'pet', 'travel', 'phone', 'star', 'other'];
+
   var ALL_CATS = CATS.concat(INCOME_CATS);
 
   var ICONS = {
@@ -546,12 +615,19 @@
     invest: '<path d="M4 16.8 9.2 11.4l3.4 3.4L20 7.4"/><path d="M15.4 7.4H20v4.6"/>',
     parttime: '<rect x="3.4" y="7.6" width="17.2" height="11.8" rx="2.6"/><path d="M9 7.6V6.2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.4"/><path d="M3.4 12.4h17.2"/>',
     giftIn: '<rect x="3.8" y="8.8" width="16.4" height="11.2" rx="2.2"/><path d="M3.8 13.2h16.4M12 8.8v11.2"/><path d="M12 8.8C10.8 5.6 8.4 4.4 7.2 5.6S7.6 8.8 12 8.8zM12 8.8c1.2-3.2 3.6-4.4 4.8-3.2S16.4 8.8 12 8.8z"/>',
-    otherIn: '<path d="M6.2 3.8h11.6v16.4l-2.9-1.7-2.9 1.7-2.9-1.7-2.9 1.7z"/><path d="M9 8.4h6M9 12.2h6"/>'
+    otherIn: '<path d="M6.2 3.8h11.6v16.4l-2.9-1.7-2.9 1.7-2.9-1.7-2.9 1.7z"/><path d="M9 8.4h6M9 12.2h6"/>',
+    coffee: '<path d="M5 8.6h11v5.6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"/><path d="M16 10.4h1.5a2.1 2.1 0 0 1 0 4.2H16"/><path d="M8.2 4.4v1.7M11.4 4.4v1.7"/>',
+    pet: '<circle cx="7" cy="9" r="1.7"/><circle cx="12" cy="6.6" r="1.7"/><circle cx="17" cy="9" r="1.7"/><path d="M12 10.7c2.6 0 4.7 2 4.7 4.3 0 1.9-1.5 3.1-3.4 3.1h-2.6c-1.9 0-3.4-1.2-3.4-3.1 0-2.3 2.1-4.3 4.7-4.3z"/>',
+    travel: '<path d="M12 3.4c.9 0 1.5.8 1.5 1.8v3.6l7 4v2l-7-1.9v3.1l2.4 1.9v1.4L12 18.4l-3.9 1.3v-1.4l2.4-1.9v-3.1l-7 1.9v-2l7-4V5.2c0-1 .6-1.8 1.5-1.8z"/>',
+    phone: '<rect x="6.6" y="2.8" width="10.8" height="18.4" rx="2.8"/><path d="M10.6 5.6h2.8"/>',
+    star: '<path d="M12 4.3l2.4 4.8 5.3.8-3.8 3.8.9 5.3-4.8-2.5-4.8 2.5.9-5.3-3.8-3.8 5.3-.8z"/>'
   };
 
   function catIcon(id) {
+    var cat = CAT_MAP[id];
+    var key = cat && cat.icon ? cat.icon : id;
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
-      'stroke-linecap="round" stroke-linejoin="round">' + (ICONS[id] || ICONS.other) + '</svg>';
+      'stroke-linecap="round" stroke-linejoin="round">' + (ICONS[key] || ICONS.other) + '</svg>';
   }
 
   function catBadge(cat) {
@@ -568,6 +644,32 @@
   var CAT_MAP = {};
   ALL_CATS.forEach(function (c) { CAT_MAP[c.id] = c; });
 
+  function rebuildCats() {
+    CATS = BASE_CATS.concat(customCats.filter(function (c) { return c.type === 'expense'; }));
+    INCOME_CATS = BASE_INCOME_CATS.concat(customCats.filter(function (c) { return c.type === 'income'; }));
+    ALL_CATS = CATS.concat(INCOME_CATS);
+    CAT_MAP = {};
+    ALL_CATS.forEach(function (c) { CAT_MAP[c.id] = c; });
+  }
+
+  function sanitizeCats(raw) {
+    if (!Array.isArray(raw)) return [];
+    var seen = {};
+    var out = [];
+    raw.forEach(function (c) {
+      if (!c || typeof c.id !== 'string' || !/^x_[a-z0-9]{2,12}$/.test(c.id)) return;
+      if (seen[c.id]) return;
+      var name = String(c.name || '').trim().slice(0, 6);
+      if (!name) return;
+      var type = c.type === 'income' ? 'income' : 'expense';
+      var color = /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : '#94a3b8';
+      var icon = ICONS[c.icon] ? c.icon : 'other';
+      seen[c.id] = 1;
+      out.push({ id: c.id, name: name, color: color, type: type, icon: icon });
+    });
+    return out.slice(0, 30);
+  }
+
   var KEY = 'xiaozhangben.v1';
   var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -578,6 +680,9 @@
   var editingId = null;
   var pickedCat = 'food';
   var pickedType = 'expense';
+  var manageType = 'expense';
+  var newCatColor = CAT_COLORS[0];
+  var newCatIcon = 'other';
   var filterCat = null;
   var delArmed = false;
   var clearArmed = false;
@@ -669,6 +774,8 @@
       var raw = localStorage.getItem(KEY);
       if (!raw) return;
       var data = JSON.parse(raw);
+      if (data && Array.isArray(data.cats)) customCats = sanitizeCats(data.cats);
+      rebuildCats();
       if (data && Array.isArray(data.entries)) {
         entries = data.entries.filter(isValidEntry).map(function (e) {
           return { id: e.id, amount: e.amount, cat: e.cat, date: e.date, note: e.note || '', createdAt: e.createdAt || 0 };
@@ -681,7 +788,7 @@
   }
   function saveData() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ v: 2, entries: entries, budget: budget }));
+      localStorage.setItem(KEY, JSON.stringify({ v: 3, entries: entries, budget: budget, cats: customCats }));
     } catch (err) {
       toast('保存失败：浏览器存储不可用');
     }
@@ -1018,9 +1125,104 @@
     $('#catGrid').innerHTML = list.map(function (c) {
       return '<button class="cat-pick' + (c.id === pickedCat ? ' is-on' : '') + '" data-cat="' + c.id + '">' +
         '<span class="ci" style="background:' + c.color + '1f;color:' + c.color + '">' + catIcon(c.id) + '</span>' +
-        '<span>' + c.name + '</span>' +
+        '<span>' + esc(c.name) + '</span>' +
       '</button>';
+    }).join('') +
+      '<button class="cat-pick cat-pick--add" data-act="managecats">＋<span>管理</span></button>';
+  }
+
+  /* ============ 分类管理 ============ */
+  function openCats() {
+    manageType = pickedType;
+    newCatColor = CAT_COLORS[customCats.length % CAT_COLORS.length];
+    newCatIcon = 'other';
+    $('#newCatName').value = '';
+    renderCatManage();
+    renderCatForm();
+    $('#catMask').classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeCats() {
+    $('#catMask').classList.remove('open');
+    document.body.style.overflow = $('#sheetMask').classList.contains('open') ? 'hidden' : '';
+    renderCatGrid();
+  }
+
+  function renderCatManage() {
+    $$('#catTypeSwitch button').forEach(function (b) {
+      b.classList.toggle('is-on', b.dataset.ctype === manageType);
+    });
+    var counts = {};
+    entries.forEach(function (e) { counts[e.cat] = (counts[e.cat] || 0) + 1; });
+    $('#catManageList').innerHTML = catsOf(manageType).map(function (c) {
+      var used = counts[c.id] || 0;
+      var custom = c.id.slice(0, 2) === 'x_';
+      return '<div class="cm-row">' + catBadge(c) +
+        '<div class="cm-name">' + esc(c.name) + '</div>' +
+        (used ? '<span class="cm-tag">' + used + ' 笔</span>' : '') +
+        (custom
+          ? '<button class="cm-del" data-delcat="' + c.id + '" aria-label="删除分类">✕</button>'
+          : '<span class="cm-tag">内置</span>') +
+      '</div>';
     }).join('');
+  }
+
+  function renderCatForm() {
+    $('#newCatColors').innerHTML = CAT_COLORS.map(function (c) {
+      return '<button class="swatch' + (c === newCatColor ? ' is-on' : '') + '" data-swatch="' + c +
+        '" style="background:' + c + '" aria-label="选择颜色"></button>';
+    }).join('');
+    $('#newCatIcons').innerHTML = ICON_KEYS.map(function (k) {
+      return '<button class="icon-pick' + (k === newCatIcon ? ' is-on' : '') + '" data-iconkey="' + k +
+        '" aria-label="选择图标">' + catIcon(k) + '</button>';
+    }).join('');
+  }
+
+  function addCat() {
+    var input = $('#newCatName');
+    var name = input.value.replace(/\s+/g, '').trim().slice(0, 6);
+    if (!name) { toast('先给分类起个名字'); input.focus(); return; }
+    if (catsOf(manageType).some(function (c) { return c.name === name; })) {
+      toast('这个分类已经有了');
+      input.focus();
+      return;
+    }
+    if (customCats.length >= 30) { toast('自定义分类最多 30 个'); return; }
+    var id;
+    do { id = 'x_' + uid().slice(-8); } while (CAT_MAP[id]);
+    customCats.push({ id: id, name: name, color: newCatColor, type: manageType, icon: newCatIcon });
+    rebuildCats();
+    if (manageType !== pickedType) { pickedType = manageType; renderTypeSwitch(); }
+    pickedCat = id;
+    saveData();
+    input.value = '';
+    newCatColor = CAT_COLORS[customCats.length % CAT_COLORS.length];
+    newCatIcon = 'other';
+    renderCatManage();
+    renderCatForm();
+    renderCatGrid();
+    $('#catManageList').scrollTop = $('#catManageList').scrollHeight;
+    toast('已添加「' + name + '」');
+  }
+
+  function deleteCat(id) {
+    var cat = CAT_MAP[id];
+    if (!cat || id.slice(0, 2) !== 'x_') return;
+    var used = entries.filter(function (e) { return e.cat === id; }).length;
+    if (used) {
+      toast('有 ' + used + ' 笔记录在用「' + cat.name + '」');
+      return;
+    }
+    customCats = customCats.filter(function (c) { return c.id !== id; });
+    rebuildCats();
+    if (pickedCat === id) pickedCat = catsOf(pickedType)[0].id;
+    if (filterCat === id) filterCat = null;
+    saveData();
+    renderCatManage();
+    renderCatGrid();
+    renderAll();
+    toast('已删除分类');
   }
 
   /* ============ 月预算 ============ */
@@ -1186,7 +1388,25 @@
         var kind = act.dataset.act;
         if (kind === 'add') { openSheet(null); return; }
         if (kind === 'budget') { openBudget(); return; }
+        if (kind === 'managecats') { openCats(); return; }
         if (kind === 'clearfilter') { filterCat = null; renderAll(); return; }
+      }
+
+      var delCat = ev.target.closest('[data-delcat]');
+      if (delCat) { deleteCat(delCat.dataset.delcat); return; }
+
+      var swatch = ev.target.closest('[data-swatch]');
+      if (swatch) {
+        newCatColor = swatch.dataset.swatch;
+        $$('#newCatColors .swatch').forEach(function (b) { b.classList.toggle('is-on', b === swatch); });
+        return;
+      }
+
+      var iconPick = ev.target.closest('[data-iconkey]');
+      if (iconPick) {
+        newCatIcon = iconPick.dataset.iconkey;
+        $$('#newCatIcons .icon-pick').forEach(function (b) { b.classList.toggle('is-on', b === iconPick); });
+        return;
       }
 
       var detail = ev.target.closest('[data-catdetail]');
@@ -1233,6 +1453,7 @@
     });
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
+      if ($('#catMask').classList.contains('open')) { closeCats(); return; }
       if ($('#sheetMask').classList.contains('open')) closeSheet();
       if ($('#budgetMask').classList.contains('open')) closeBudget();
     });
@@ -1262,6 +1483,22 @@
       toast('已清除预算');
     });
 
+    $('#catClose').addEventListener('click', closeCats);
+    $('#catMask').addEventListener('click', function (ev) {
+      if (ev.target === $('#catMask')) closeCats();
+    });
+    $$('#catTypeSwitch button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (manageType === b.dataset.ctype) return;
+        manageType = b.dataset.ctype;
+        renderCatManage();
+      });
+    });
+    $('#newCatAdd').addEventListener('click', addCat);
+    $('#newCatName').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); addCat(); }
+    });
+
     $('#delBtn').addEventListener('click', function () {
       if (!editingId) return;
       var btn = this;
@@ -1286,7 +1523,7 @@
 
     $('#exportBtn').addEventListener('click', function () {
       if (!entries.length) { toast('还没有可导出的记录'); return; }
-      var blob = new Blob([JSON.stringify({ v: 2, exportedAt: new Date().toISOString(), budget: budget, entries: entries }, null, 2)], { type: 'application/json' });
+      var blob = new Blob([JSON.stringify({ v: 3, exportedAt: new Date().toISOString(), budget: budget, cats: customCats, entries: entries }, null, 2)], { type: 'application/json' });
       var a = document.createElement('a');
       var url = URL.createObjectURL(blob);
       a.href = url;
@@ -1305,19 +1542,35 @@
       var reader = new FileReader();
       reader.onload = function () {
         var list = [];
+        var data = null;
+        var prevCats = customCats;
+        var swapped = false;
         try {
-          var data = JSON.parse(String(reader.result));
+          data = JSON.parse(String(reader.result));
           var raw = Array.isArray(data) ? data : (data && data.entries);
           if (!Array.isArray(raw)) throw new Error('bad');
+          if (data && !Array.isArray(data) && Array.isArray(data.cats)) {
+            customCats = sanitizeCats(data.cats);
+            rebuildCats();
+            swapped = true;
+          }
           list = raw.filter(isValidEntry).map(function (e) {
             return { id: e.id || uid(), amount: e.amount, cat: e.cat, date: e.date, note: (e.note || '').slice(0, 20), createdAt: e.createdAt || 0 };
           });
         } catch (err) {
+          if (swapped) { customCats = prevCats; rebuildCats(); }
           toast('导入失败：文件格式不对');
           return;
         }
-        if (!list.length) { toast('文件里没有可用记录'); return; }
-        if (entries.length && !confirm('导入会覆盖当前的 ' + entries.length + ' 条记录，确定继续？')) return;
+        if (!list.length) {
+          if (swapped) { customCats = prevCats; rebuildCats(); }
+          toast('文件里没有可用记录');
+          return;
+        }
+        if (entries.length && !confirm('导入会覆盖当前的 ' + entries.length + ' 条记录，确定继续？')) {
+          if (swapped) { customCats = prevCats; rebuildCats(); }
+          return;
+        }
         entries = list;
         if (data && typeof data.budget === 'number' && isFinite(data.budget) && data.budget > 0) {
           budget = Math.round(data.budget);
