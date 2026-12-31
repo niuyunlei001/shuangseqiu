@@ -1,5 +1,5 @@
 /* 双色球 PWA Service Worker —— 离线可用 */
-var CACHE = 'ssq-v9';
+var CACHE = 'ssq-v10';
 var SHELL = [
   './',
   './index.html',
@@ -42,26 +42,15 @@ self.addEventListener('fetch', function (e) {
 
   e.respondWith(
     caches.match(req).then(function (cached) {
-      // 数据文件走「网络优先」，保证开奖数据及时更新；其余静态资源走「缓存优先 + 后台更新」
-      if (url.pathname.indexOf('/data/') > -1) {
-        return fetch(req).then(function (res) {
-          if (res && res.status === 200) {
-            var copy = res.clone();
-            caches.open(CACHE).then(function (c) { c.put(req, copy); });
-          }
-          return res;
-        }).catch(function () { return cached || Response.error(); });
-      }
-
-      var network = fetch(req).then(function (res) {
+      // 图标走缓存优先；页面、脚本、样式、数据一律网络优先，保证更新后立刻生效，离线时回退缓存
+      if (url.pathname.indexOf('/icons/') > -1 && cached) return cached;
+      return fetch(req).then(function (res) {
         if (res && res.status === 200) {
           var copy = res.clone();
           caches.open(CACHE).then(function (c) { c.put(req, copy); });
         }
         return res;
-      }).catch(function () { return cached; });
-
-      return cached || network;
+      }).catch(function () { return cached || Response.error(); });
     })
   );
 });
